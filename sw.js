@@ -1,4 +1,4 @@
-const CACHE = 'reawaken-v67';
+const CACHE = 'reawaken-v68';
 const ASSETS = [
   './',
   './index.html',
@@ -50,8 +50,11 @@ self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
       .then(c => c.addAll(ASSETS.map(asset => new Request(asset, { cache: 'reload' }))))
-      .then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (e) => {

@@ -88,6 +88,43 @@ export function bindDisclosures(root) {
   });
 }
 
+export function bindAdaptiveTabbar(bar, blocked = () => false) {
+  const mobile = matchMedia('(max-width:700px)');
+  const position = () => Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight));
+  let previous = position();
+  let travel = 0;
+  let frame = 0;
+  let pressing = false;
+  const reset = () => {
+    bar.classList.remove('nav-compact');
+    previous = position();
+    travel = 0;
+  };
+  const update = () => {
+    frame = 0;
+    const current = position();
+    if (!mobile.matches || preference.matches || blocked() || document.activeElement?.matches('input,textarea,select') || bar.querySelector(':focus-visible')) { reset(); return; }
+    const delta = current - previous;
+    previous = current;
+    if (pressing) { travel = 0; return; }
+    if (current <= 24) { reset(); return; }
+    if (!delta) return;
+    travel = Math.sign(delta) === Math.sign(travel) ? travel + delta : delta;
+    if (travel > 28 && current > 96) { bar.classList.add('nav-compact'); travel = 0; }
+    else if (travel < -14) { bar.classList.remove('nav-compact'); travel = 0; }
+  };
+  addEventListener('scroll', () => { if (!frame) frame = requestAnimationFrame(update); }, {passive:true});
+  addEventListener('resize', reset, {passive:true});
+  mobile.addEventListener('change', reset);
+  preference.addEventListener('change', reset);
+  bar.addEventListener('pointerdown', () => { pressing = true; });
+  addEventListener('pointerup', () => { pressing = false; });
+  addEventListener('pointercancel', () => { pressing = false; });
+  bar.addEventListener('focusin', event => { if (event.target.matches(':focus-visible')) reset(); });
+  new MutationObserver(() => { if (blocked()) reset(); }).observe(document.body, {attributes:true, attributeFilter:['class']});
+  return reset;
+}
+
 preference.addEventListener('change', () => {
   if (preference.matches) [...active.keys()].forEach(settle);
 });

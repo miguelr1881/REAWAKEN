@@ -66,14 +66,17 @@
   --tabbar-h: 58px;
   --nav-height: 72px;
   --nav-gap: 12px;
-  --glass-bg: rgba(20, 23, 30, 0.74);
+  --glass-bg: rgba(24, 25, 29, 0.54);
+  --nav-compact-bg: rgba(28, 29, 33, 0.9);
+  --nav-edge: rgba(255, 255, 255, 0.2);
+  --nav-shadow: rgba(0, 0, 0, 0.48);
   --glass-header-bg: rgba(26, 27, 32, 0.9);
   --glass-edge: rgba(255, 255, 255, 0.3);
   --glass-highlight: rgba(255, 255, 255, 0.1);
   --glass-lens-highlight: rgba(255, 255, 255, 0.06);
   --nav-ink: #f8f9fd;
   --nav-active-ink: #fcfaff;
-  --nav-active-fill: rgba(124, 92, 255, 0.16);
+  --nav-active-fill: rgba(255, 255, 255, 0.14);
   --atlas-body-hi: #46505e;
   --atlas-body-low: #252c37;
   --atlas-muscle: #566174;
@@ -114,14 +117,17 @@
   --cyan: #087982;
   --orange: #996000;
   --red: #D8342A;
-  --glass-bg: rgba(250, 250, 253, 0.66);
+  --glass-bg: rgba(255, 255, 255, 0.5);
+  --nav-compact-bg: rgba(255, 255, 255, 0.88);
+  --nav-edge: rgba(30, 30, 40, 0.15);
+  --nav-shadow: rgba(20, 20, 30, 0.28);
   --glass-header-bg: rgba(250, 250, 253, 0.91);
   --glass-edge: rgba(255, 255, 255, 0.8);
   --glass-highlight: rgba(255, 255, 255, 0.48);
   --glass-lens-highlight: rgba(255, 255, 255, 0.56);
   --nav-ink: #14141a;
-  --nav-active-ink: #2b1266;
-  --nav-active-fill: rgba(91, 61, 245, 0.08);
+  --nav-active-ink: #14141a;
+  --nav-active-fill: rgba(25, 25, 35, 0.09);
   --atlas-body-hi: #f0f2f8;
   --atlas-body-low: #cdd3df;
   --atlas-muscle: #c0c8d8;
@@ -779,8 +785,16 @@ body.in-workout .rest-timer { bottom: calc(var(--safe-bottom) + 14px); }
 
 /* ---------------- Tab bar ---------------- */
 
+.app-update { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 604px; margin: 12px auto; padding: 14px 18px; border-bottom: 1px solid var(--stroke); color: var(--text); }
+.app-update[hidden] { display: none; }
+.app-update p { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; margin: 0; }
+.app-update > div { display: flex; gap: 8px; flex-shrink: 0; }
+.app-update button { min-height: 44px; }
+@media (max-width: 440px) { .app-update { flex-wrap: wrap; } .app-update p { flex-basis: 100%; } }
+
 .tabbar {
   --nav-index: 0;
+  --nav-surface: var(--glass-bg);
   position: fixed;
   left: max(12px, var(--safe-left), var(--safe-right));
   right: max(12px, var(--safe-left), var(--safe-right));
@@ -792,9 +806,10 @@ body.in-workout .rest-timer { bottom: calc(var(--safe-bottom) + 14px); }
   max-width: 620px;
   margin-inline: auto;
   background: var(--card-solid);
-  border: 1px solid var(--stroke-strong);
+  border: 1px solid var(--nav-edge);
   border-radius: 36px;
-  box-shadow: 0 18px 40px -12px var(--shadow), inset 0 1px 1px var(--glass-highlight), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 5px 18px -10px var(--nav-shadow), inset 0 1px 1px var(--glass-highlight);
+  transition: max-width 320ms var(--ease-spring), left 320ms var(--ease-spring), right 320ms var(--ease-spring), box-shadow 320ms ease, background 320ms ease;
 }
 .tabbar::before {
   content: '';
@@ -817,16 +832,24 @@ body.in-workout .rest-timer { bottom: calc(var(--safe-bottom) + 14px); }
   z-index: 1;
   flex: 1;
   min-width: 0;
-  min-height: var(--tabbar-h);
+  height: var(--tabbar-h);
+  min-height: 44px;
   padding: 7px 4px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   color: var(--nav-ink);
   border-radius: 28px;
-  transition: color 180ms ease, background-color 180ms ease, transform 180ms var(--ease-spring);
+  transition: height 320ms var(--ease-spring), gap 320ms var(--ease-spring), color 180ms ease, background-color 180ms ease, transform 180ms var(--ease-spring);
 }
 .tab svg { width: 24px; height: 24px; flex: none; }
 .tab span { max-width: 100%; font-size: 11px; line-height: 1.2; font-weight: 650; letter-spacing: 0; overflow-wrap: anywhere; }
 .tab.active { color: var(--nav-active-ink); }
+.tab.active svg { stroke-width: 2.5; }
+@media (max-width: 700px) {
+  .tabbar { max-width: 480px; }
+  .tabbar.nav-compact { --nav-surface: var(--nav-compact-bg); max-width: 344px; left: max(24px, var(--safe-left), var(--safe-right)); right: max(24px, var(--safe-left), var(--safe-right)); box-shadow: 0 14px 32px -10px var(--nav-shadow), 0 2px 7px -2px var(--nav-shadow), inset 0 1px 1px var(--glass-highlight); }
+  .tabbar.nav-compact .tab { height: 48px; gap: 2px; padding: 4px; }
+  .tabbar.nav-compact .tab svg { width: 22px; height: 22px; }
+}
 .tab:active { transform: scale(0.96); }
 .workout-header .icon-btn, .sheet-dismiss, .achievements-button {
   border: 1px solid var(--stroke);
@@ -834,14 +857,13 @@ body.in-workout .rest-timer { bottom: calc(var(--safe-bottom) + 14px); }
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .tabbar {
-    background: linear-gradient(145deg, var(--glass-highlight), transparent 45%), var(--glass-bg);
-    border-color: var(--glass-edge);
-    backdrop-filter: blur(24px) saturate(165%);
-    -webkit-backdrop-filter: blur(24px) saturate(165%);
+    background: linear-gradient(155deg, var(--glass-lens-highlight), transparent 60%), var(--nav-surface);
+    backdrop-filter: blur(24px) saturate(130%);
+    -webkit-backdrop-filter: blur(24px) saturate(130%);
   }
   .tabbar::before {
-    background: linear-gradient(145deg, var(--glass-lens-highlight), transparent 65%), var(--nav-active-fill);
-    border-color: var(--glass-edge);
+    background: var(--nav-active-fill);
+    border-color: var(--nav-edge);
   }
   .workout-header {
     background: var(--glass-header-bg);

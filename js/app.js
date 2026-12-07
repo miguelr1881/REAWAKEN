@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { MUSCLE_GROUPS, exerciseFocus, exerciseGroups, imageSearchUrl, muscleAtlas, dayFocus } from './exercise-info.js';
 import { EMPTY_PROFILE, normalizeProfile, validProfileDate, monthlyInBody, validatePersonalProfile } from './profile.js';
 import { sessionDuration, trainingAchievements } from './progress.js';
-import { enterView, resizeContent, disclose, bindDisclosures } from './motion.js';
+import { enterView, resizeContent, disclose, bindDisclosures, bindAdaptiveTabbar } from './motion.js';
 import { createTrainingUI } from './training-ui.js';
 import { equipmentChoice, setRecord, comparisonKey, personalBestForSet, normalizeExercise, trainingCoverage, repPrescription } from './intelligence.js';
 import { autoFinishSession, bodyWeightReference, correctSessionDetails, correctSessionWeight, movementLoadHistory, movementHistoryRows } from './session-history.js';
@@ -18,7 +18,7 @@ import { sessionPersonalRecords } from './personal-records.js';
 import { generateRoutine, conditioningChoices } from './routine-generator.js';
 import { exerciseRatingKey, exerciseRating, validateExerciseRatings } from './exercise-ratings.js';
 
-const APP_VERSION = '2.9.16';
+const APP_VERSION = '2.9.17';
 
 /* ============================== Estado ============================== */
 
@@ -77,6 +77,7 @@ function findMovement(movementId) {
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+const resetTabbar = bindAdaptiveTabbar($('#tabbar'), () => document.body.classList.contains('in-workout') || document.body.classList.contains('sheet-open'));
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -477,6 +478,7 @@ function setView(name) {
   closeSheet();
   if (name !== 'workout') hideRest();
   window.scrollTo({ top: name === 'workout' ? state.workoutScroll || 0 : state.viewScroll[name] || 0 });
+  resetTabbar();
   if (name !== previousView) enterView($(`#view-${name}`), 0);
   screenWakeLock.update();
 }
@@ -4613,65 +4615,108 @@ async function init() {
   });
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(error => {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(watchAppUpdates).catch(error => {
       console.warn('No se pudieron preparar los archivos sin conexión.', error);
       $('#update-status').textContent = 'No se pudo preparar la actualización offline. Conecta y vuelve a intentarlo.';
     });
   }
 }
 
-async function checkForUpdate() {
+let appUpdateRegistration = null;
+let appUpdateCheck = null;
+let applyingAppUpdate = false;
+let appReloadReady = false;
+let appUpdateDeadline;
+
+function canApplyAppUpdate() {
+  return document.documentElement.dataset.boot === 'ready' && !state.session && !state.draft && !state.edDirty && !state.rest.id && state.sessionSaveStatus === 'saved' && !$('#sheet-backdrop').classList.contains('show');
+}
+
+function showAppUpdate(message = 'Hay una nueva versión disponible.') {
+  let notice = $('#app-update');
+  if (!notice) {
+    notice = document.createElement('section');
+    notice.id = 'app-update';
+    notice.className = 'app-update';
+    notice.setAttribute('aria-live', 'polite');
+    $('#app').prepend(notice);
+  }
+  notice.innerHTML = `<p>${esc(message)}</p><div><button type="button" class="btn btn-primary" id="app-update-apply">Actualizar</button><button type="button" class="btn btn-ghost" id="app-update-later">Más tarde</button></div>`;
+  notice.hidden = false;
+  $('#app-update-later').onclick = () => { notice.hidden = true; };
+  $('#app-update-apply').onclick = () => {
+    if (!canApplyAppUpdate()) { showAppUpdate('Termina el entrenamiento y cierra la edición antes de actualizar.'); return; }
+    if (appReloadReady) { window.location.reload(); return; }
+    const worker = appUpdateRegistration?.waiting;
+    if (!worker) { notice.hidden = true; void checkForUpdate(); return; }
+    applyingAppUpdate = true;
+    $('#app-update-apply').disabled = true;
+    appUpdateDeadline = setTimeout(() => {
+      applyingAppUpdate = false;
+      showAppUpdate('No se pudo actualizar. Vuelve a intentarlo.');
+    }, 15000);
+    worker.postMessage({type:'SKIP_WAITING'});
+  };
+}
+
+function watchAppUpdates(registration) {
+  appUpdateRegistration = registration;
+  let controlled = !!navigator.serviceWorker.controller;
+  const offer = () => {
+    if (navigator.serviceWorker.controller && registration.waiting) {
+      $('#update-status').textContent = 'Nueva versión disponible';
+      showAppUpdate();
+    }
+  };
+  const watchInstalling = () => {
+    const worker = registration.installing;
+    worker?.addEventListener('statechange', () => { if (worker.state === 'installed') offer(); });
+  };
+  offer();
+  watchInstalling();
+  registration.addEventListener('updatefound', watchInstalling);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!controlled) { controlled = true; return; }
+    appReloadReady = true;
+    clearTimeout(appUpdateDeadline);
+    const accepted = applyingAppUpdate;
+    applyingAppUpdate = false;
+    if (accepted && canApplyAppUpdate()) window.location.reload();
+    else showAppUpdate();
+  });
+  addEventListener('online', () => void checkForUpdate(false));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkForUpdate(false); });
+  void checkForUpdate(false);
+}
+
+async function checkForUpdate(manual = true) {
   const button = $('#btn-check-update');
   const label = $('#update-status');
-  button.disabled = true;
-  label.textContent = 'Comprobando versión…';
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  try {
-    if (state.session) throw new Error('Termina el entrenamiento antes de actualizar. No interrumpiremos tu sesión.');
-    if (state.draft || state.edDirty) throw new Error('Guarda o cancela el editor antes de actualizar.');
-    if (!navigator.onLine) throw new Error('Sin conexión. Tus datos siguen guardados aquí.');
-    const response = await fetch(`index.html?update=${Date.now()}`, { cache: 'no-store', signal: controller.signal });
-    if (!response.ok) throw new Error('No se pudo consultar la actualización');
-    const remote = new DOMParser().parseFromString(await response.text(), 'text/html').documentElement.dataset.build;
-    const registration = await navigator.serviceWorker?.getRegistration();
-    await registration?.update();
-    label.textContent = remote === APP_VERSION ? `Versión ${APP_VERSION} instalada` : `Versión ${remote || 'nueva'} disponible`;
-    const accepted = await confirmSheet({
-      title: remote === APP_VERSION ? 'Recargar la app' : 'Actualizar REAWAKEN',
-      body: 'Se recargarán los archivos de la app. Tu rutina, tus registros y tu sesión de cuenta se conservan.',
-      confirm: 'Recargar', cancel: 'Ahora no'
-    });
-    if (accepted) {
-      const worker = registration?.installing || registration?.waiting || registration?.active;
-      if (worker && worker.state !== 'activated') {
-        label.textContent = 'Preparando los archivos para usar sin conexión…';
-        await new Promise((resolve, reject) => {
-          const finish = () => {
-            if (worker.state === 'activated' || worker.state === 'redundant') {
-              clearTimeout(timer);
-              worker.removeEventListener('statechange', finish);
-              if (worker.state === 'activated') resolve();
-              else reject(new Error('La actualización no se pudo preparar. Tus datos siguen aquí.'));
-            }
-          };
-          const timer = setTimeout(() => {
-            worker.removeEventListener('statechange', finish);
-            reject(new Error('La actualización está tardando. Intenta de nuevo cuando tengas conexión.'));
-          }, 30000);
-          worker.addEventListener('statechange', finish);
-          finish();
-        });
-      }
-      if (state.session || state.draft || state.edDirty) throw new Error('Hay cambios en curso. No se recargó la app.');
-      window.location.reload();
-    }
-  } catch (error) {
-    label.textContent = error.name === 'AbortError' ? 'La conexión tardó demasiado. Vuelve a intentar.' : error.message;
-  } finally {
-    clearTimeout(timeout);
-    button.disabled = false;
+  if (appUpdateCheck) return appUpdateCheck;
+  if (!navigator.onLine) {
+    if (manual) label.textContent = 'Sin conexión. Tus datos siguen guardados aquí.';
+    return;
   }
+  if (!appUpdateRegistration) {
+    if (manual) label.textContent = 'Los archivos offline aún no están listos. Vuelve a intentarlo.';
+    return;
+  }
+  button.disabled = true;
+  if (manual) label.textContent = 'Comprobando versión…';
+  appUpdateCheck = appUpdateRegistration.update().then(() => {
+    if (appUpdateRegistration.waiting || appReloadReady) {
+      label.textContent = 'Nueva versión disponible';
+      if (!applyingAppUpdate) showAppUpdate();
+    } else if (manual) {
+      label.textContent = appUpdateRegistration.installing ? 'Preparando actualización…' : `Versión ${APP_VERSION} instalada`;
+    }
+  }).catch(() => {
+    if (manual) label.textContent = 'No se pudo buscar la actualización. Vuelve a intentarlo.';
+  }).finally(() => {
+    appUpdateCheck = null;
+    button.disabled = false;
+  });
+  return appUpdateCheck;
 }
 
 init();
