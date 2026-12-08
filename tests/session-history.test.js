@@ -65,6 +65,11 @@ export function runSessionHistoryTests() {
   const emptySession = { ...structuredClone(incomplete), entries: {} };
   const filled = correctSessionDetails(emptySession, { sets: [{ movementId: 'press', index: 1, value: '0', reps: 10 }] }, now);
   assert(filled.entries.press.join(',') === ',0' && setRecord(filled, 'press', 1).unit === 'escala', 'Entirely empty session can be filled from its own snapshot without invented units');
+  const draft = correctSessionDetails(emptySession, { sets: [{ movementId: 'press', index: 1, value: '', reps: 8 }] }, now);
+  assert(draft.entries._training.repDrafts.press[1] === 8 && draft.entries.press[1] === '' && !setRecord(draft, 'press', 1), 'Reps on an empty set persist without inventing a completed set');
+  const erasedDraft = correctSessionDetails(draft, { sets: [{ movementId: 'press', index: 1, value: '', reps: '' }] }, now);
+  assert(erasedDraft.entries._training.repDrafts.press[1] === undefined, 'An empty rep correction clears the draft');
+  assert(JSON.stringify(prepareBackup(JSON.parse(JSON.stringify({ app: 'gymtrack', version: 5, sessions: [draft] }))).sessions[0]) === JSON.stringify(draft), 'Empty-set rep drafts survive backup round trip');
   for (const change of [
     { movementId: 'press', index: 2, value: '20' }, { movementId: 'unknown', index: 0, value: '20' },
     { movementId: '_cycle', index: 0, value: '20' }, { movementId: 'check', index: 0, value: '20' },

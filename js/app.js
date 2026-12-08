@@ -18,7 +18,7 @@ import { sessionPersonalRecords } from './personal-records.js';
 import { generateRoutine, conditioningChoices } from './routine-generator.js';
 import { exerciseRatingKey, exerciseRating, validateExerciseRatings } from './exercise-ratings.js';
 
-const APP_VERSION = '2.9.17';
+const APP_VERSION = '2.9.21';
 
 /* ============================== Estado ============================== */
 
@@ -300,7 +300,7 @@ function ensureEntries(session, day) {
 let saveTimer = null;
 function warnSessionSave(error) {
   console.error('No se pudo guardar el entrenamiento.', error);
-  toast('No se pudo guardar. Tus cambios siguen en pantalla; vuelve a intentarlo antes de cerrar la app.');
+  toast(error.name === 'SessionConflictError' ? error.message : 'No se pudo guardar. Tus cambios siguen en pantalla; vuelve a intentarlo antes de cerrar la app.');
 }
 
 let saveQueue = Promise.resolve(), saveRevision = 0, discardingSessionId = null;
@@ -417,13 +417,17 @@ function saveSession(immediate = false) {
   const doSave = async () => {
     try {
       const snapshot = structuredClone(session);
-      const writing = saveQueue.then(() => db.putSession(snapshot));
+      const writing = saveQueue.then(async () => {
+        const saved = await db.putSession(snapshot, session.updatedAt);
+        session.updatedAt = saved.updatedAt;
+        return saved;
+      });
       // La cola continúa tras un fallo; writing conserva el rechazo para el formulario.
       saveQueue = writing.then(() => undefined, () => undefined);
-      await writing;
+      const saved = await writing;
       const i = state.sessions.findIndex(s => s.id === snapshot.id);
-      if (i >= 0) state.sessions[i] = snapshot;
-      else state.sessions.push(snapshot);
+      if (i >= 0) state.sessions[i] = saved;
+      else state.sessions.push(saved);
       if (revision === saveRevision) state.sessionSaveStatus = 'saved';
     } catch (error) {
       if (revision === saveRevision) state.sessionSaveStatus = 'error';
@@ -1227,17 +1231,35 @@ function showSessionDetail(id) {
   $('#sheet-delete').onclick = async () => {
     const confirmed = await confirmSheet({ title: 'Eliminar sesión', body: 'Se eliminará este entrenamiento. El cambio también se enviará a tus dispositivos al sincronizar.', confirm: 'Eliminar', cancel: 'Conservar', danger: true });
     if (!confirmed) return;
-    await db.deleteSession(id);
+    let deleted;
+    try {
+      deleted = await db.deleteSession(id);
+    } catch (error) {
+      console.error('No se pudo eliminar el entrenamiento.', error);
+      showSessionDetail(id);
+      toast('No se pudo eliminar. La sesión sigue guardada; vuelve a intentarlo.');
+      return;
+    }
     state.sessions = state.sessions.filter(x => x.id !== id);
     closeSheet();
     renderHistory();
     renderHome();
-    toast('Sesión eliminada', { label: 'Deshacer', fn: async () => {
-      const restored = { ...s };
-      delete restored.deletedAt;
-      await db.putSession(restored);
-      state.sessions.push(restored);
-      renderHistory(); renderHome();
+    if (!deleted) { toast('Esta sesión ya no está disponible.'); return; }
+    toast('Sesión eliminada', { label: 'Deshacer', fn: async function restore() {
+      try {
+        const restored = await db.updateSession(deleted, current => {
+          const record = { ...current };
+          delete record.deletedAt;
+          return record;
+        }, { restoreDeleted: true });
+        state.sessions = state.sessions.filter(item => item.id !== id);
+        state.sessions.push(restored);
+        renderHistory(); renderHome();
+      } catch (error) {
+        console.error('No se pudo restaurar el entrenamiento.', error);
+        if (error.name === 'SessionConflictError') toast(error.message);
+        else toast('No se pudo deshacer. Vuelve a intentarlo.', { label: 'Reintentar', fn: restore });
+      }
     } });
   };
 }
@@ -3271,27 +3293,47 @@ async function openHistorySessionEditor(id) {
       const reps = record?.reps ?? original.entries._training?.repDrafts?.[movement.id]?.[index] ?? (weight.trim() === '' ? repPrescription(movement)?.max : null);
       const unit = record?.unit || original.entries._training?.choices?.[movement.id]?.unit;
       const field = { movementId: movement.id, index, kind: movement.kind, value: movement.kind === 'weight' ? weight : values[index] === true,
-        reps: Number.isInteger(reps) ? String(reps) : '', hasRecord: Boolean(record), planReps: repPrescription(movement)?.max };
+        reps: Number.isInteger(reps) ? String(reps) : '', hasRecord: Boolean(record), hasDraft: Number.isInteger(original.entries._training?.repDrafts?.[movement.id]?.[index]), planReps: repPrescription(movement)?.max };
       const position = fields.push(field) - 1;
       const label = `${movement.name}, serie ${index + 1}`;
-      return `<div class="session-edit-row" data-history-set="${position}"><span class="session-edit-number">${index + 1}</span>${movement.kind === 'weight'
-        ? `<label class="field"><span>Peso${['kg', 'lb'].includes(unit) ? ` · ${unit}` : ''}</span><input data-history-weight="${position}" inputmode="decimal" enterkeyhint="next" autocomplete="off" value="${esc(weight)}" aria-label="Peso de ${esc(label)}"></label><label class="field"><span>Reps</span><input data-history-reps="${position}" type="number" min="1" max="99" step="1" inputmode="numeric" value="${field.reps}" aria-label="Reps de ${esc(label)}"></label>`
-        : `<label class="session-edit-check"><input type="checkbox" data-history-check="${position}" ${field.value ? 'checked' : ''} aria-label="Realizada, ${esc(label)}"><span>Realizada</span></label>`}</div>`;
+      if (movement.kind === 'weight') return `<div class="set${weight.trim() ? ' filled' : ''}" data-history-set="${position}"${['kg', 'lb'].includes(unit) ? ` data-weight-unit="${unit}"` : ''}>
+        <span class="n">${index + 1}</span>
+        <label class="set-reps"><input data-history-reps="${position}" type="number" min="1" max="99" step="1" inputmode="numeric" enterkeyhint="next" value="${field.reps}" aria-label="Reps de ${esc(label)}"><span>reps</span></label>
+        <input data-history-weight="${position}" inputmode="decimal" enterkeyhint="next" autocomplete="off" placeholder="—" value="${esc(weight)}" aria-label="Peso de ${esc(label)}${['kg', 'lb'].includes(unit) ? ` en ${unit}` : ''}">
+        ${['kg', 'lb'].includes(unit) ? `<span class="set-load-unit" aria-hidden="true">${unit}</span>` : ''}</div>`;
+      return `<label class="set check-set session-edit-check${field.value ? ' filled' : ''}" data-history-set="${position}">
+        <input type="checkbox" data-history-check="${position}" ${field.value ? 'checked' : ''} aria-label="Realizada, ${esc(label)}">
+        <span class="n">${index + 1}</span><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span></label>`;
     }).join('');
-    return `<section class="session-edit-movement"><h3>${esc(movement.name)}</h3>${movement.reps ? `<p class="training-caption">Plan: ${esc(movement.reps)}</p>` : ''}${sets}</section>`;
+    return `<section class="session-edit-movement"><h3>${esc(movement.name)}</h3>${movement.reps ? `<p class="training-caption">${esc(movement.reps)}</p>` : ''}${movement.note ? `<div class="mv-note">${esc(movement.note)}</div>` : ''}<div class="sets">${sets}</div></section>`;
   }).join('')).join('');
   openSheet(`<span class="eyebrow">Tu historial</span><h2>Editar sesión</h2><p>${fmtDate(original.startedAt)}</p>
     ${!original.routineSnapshot ? '<p class="session-legacy">Sin copia del plan original. Solo se muestran los registros disponibles.</p>' : ''}
-    <form id="history-session-form" novalidate><details class="session-edit-details"><summary>Duración y nota<span aria-hidden="true">${ED_ICON.down}</span></summary>
-      <div class="field-grid"><label class="field"><span>Horas</span><input id="session-edit-hours" type="number" inputmode="numeric" min="0" max="24" step="1" required value="${Math.floor(totalMinutes / 60)}"></label><label class="field"><span>Minutos</span><input id="session-edit-minutes" type="number" inputmode="numeric" min="0" max="59" step="1" required value="${totalMinutes % 60}"></label></div>
+    <form id="history-session-form" novalidate><fieldset class="session-edit-duration"><legend>Duración</legend>
+      <div class="field-grid"><label class="field"><span>Horas</span><input id="session-edit-hours" type="number" inputmode="numeric" enterkeyhint="next" min="0" max="24" step="1" placeholder="0" value="${Math.floor(totalMinutes / 60)}"></label><label class="field"><span>Minutos</span><input id="session-edit-minutes" type="number" inputmode="numeric" enterkeyhint="next" min="0" max="59" step="1" placeholder="0" value="${totalMinutes % 60}"></label></div></fieldset>
+      <details class="session-edit-details"><summary>Nota de la sesión<span aria-hidden="true">${ED_ICON.down}</span></summary>
       <label class="field"><span>Nota</span><textarea id="session-edit-notes" rows="3" maxlength="5000">${esc(original.notes || '')}</textarea></label></details>
-      ${rows || '<p class="training-caption">Sin series guardadas.</p>'}<p class="correction-error" id="history-session-error" role="alert"></p>
-      <div class="sheet-form-actions"><button class="btn btn-primary" type="submit">Guardar cambios</button><button class="btn btn-ghost" type="button" id="history-session-cancel">Cancelar</button></div></form>`);
+      ${rows || '<p class="training-caption">Sin series guardadas.</p>'}
+      <div class="sheet-form-actions"><p class="correction-error" id="history-session-error" role="alert"></p><button class="btn btn-primary" type="submit">Guardar cambios</button><button class="btn btn-ghost" type="button" id="history-session-cancel">Cancelar</button></div></form>`);
   const form = $('#history-session-form');
   const back = () => showSessionDetail(id);
   form._onDiscard = back;
-  form.oninput = () => { form.dataset.dirty = 'true'; };
+  form.oninput = event => {
+    form.dataset.dirty = 'true';
+    const input = event.target;
+    const cell = input.closest('[data-history-set]');
+    if (input.matches('[data-history-weight]')) cell.classList.toggle('filled', input.value.trim() !== '');
+    if (input.matches('[data-history-check]')) cell.classList.toggle('filled', input.checked);
+  };
   form.onchange = form.oninput;
+  form.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing || !event.target.matches('input:not([type="checkbox"])')) return;
+    event.preventDefault();
+    const inputs = [...form.querySelectorAll('input:not([type="checkbox"])')];
+    const next = inputs[inputs.indexOf(event.target) + 1];
+    if (next) next.focus();
+    else event.target.blur();
+  };
   $('#history-session-cancel').onclick = () => form.dataset.dirty === 'true' ? closeSheet() : back();
   bindSessionCorrection(form, original, current => {
     const invalid = form.querySelector(':invalid');
@@ -3308,12 +3350,18 @@ async function openHistorySessionEditor(id) {
       const change = { movementId: field.movementId, index: field.index, value };
       if (field.kind === 'weight' && (reps !== field.reps || (!field.hasRecord && value.trim() !== '' && reps !== ''))) {
         change.reps = reps;
-        change.repsSource = !field.hasRecord && field.value === '' && reps === field.reps && Number(reps) === field.planReps ? 'plan' : 'edited';
+        change.repsSource = !field.hasRecord && !field.hasDraft && field.value === '' && reps === field.reps && Number(reps) === field.planReps ? 'plan' : 'edited';
       }
       changes.sets.push(change);
     });
     const notes = $('#session-edit-notes').value;
     const duration = Number($('#session-edit-hours').value) * 60 + Number($('#session-edit-minutes').value);
+    if (!Number.isInteger(duration) || duration < 1 || duration > 1440) {
+      const hoursInput = $('#session-edit-hours');
+      if (hoursInput.closest('details')) hoursInput.closest('details').open = true;
+      hoursInput.focus();
+      throw new Error('Introduce una duración entre 1 minuto y 24 horas.');
+    }
     if (notes !== (original.notes || '')) changes.notes = notes;
     if (duration !== totalMinutes) changes.durationMinutes = duration;
     return correctSessionDetails(current, changes);
@@ -3356,7 +3404,7 @@ async function openDurationEditor(session, onSaved) {
   }
   if (token !== sheetToken) return;
   const totalMinutes = Math.min(1440, Math.max(1, Math.round(sessionDuration(original) / 60000)));
-  openSheet(`<h2>Duración del entrenamiento</h2><form id="duration-form" novalidate><div class="result-fields"><div class="field"><label for="duration-hours">Horas</label><input id="duration-hours" type="number" inputmode="numeric" min="0" max="24" step="1" required value="${Math.floor(totalMinutes / 60)}"></div><div class="field"><label for="duration-minutes">Minutos</label><input id="duration-minutes" type="number" inputmode="numeric" min="0" max="59" step="1" required value="${totalMinutes % 60}"></div></div><p id="duration-error" role="alert"></p><div class="sheet-form-actions"><button class="btn btn-primary" type="submit">Guardar duración</button><button class="btn btn-ghost" id="duration-cancel" type="button">Cancelar</button></div></form>`);
+  openSheet(`<h2>Duración del entrenamiento</h2><form id="duration-form" novalidate><div class="result-fields"><div class="field"><label for="duration-hours">Horas</label><input id="duration-hours" type="number" inputmode="numeric" min="0" max="24" step="1" placeholder="0" value="${Math.floor(totalMinutes / 60)}"></div><div class="field"><label for="duration-minutes">Minutos</label><input id="duration-minutes" type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="0" value="${totalMinutes % 60}"></div></div><p id="duration-error" role="alert"></p><div class="sheet-form-actions"><button class="btn btn-primary" type="submit">Guardar duración</button><button class="btn btn-ghost" id="duration-cancel" type="button">Cancelar</button></div></form>`);
   $('#duration-cancel').onclick = onSaved;
   bindSessionCorrection($('#duration-form'), original, current => {
     const hoursInput = $('#duration-hours'), minutesInput = $('#duration-minutes');
@@ -3415,9 +3463,9 @@ async function finishWorkout() {
   s.finishedAt = Date.now();
   try {
     await saveSession(true);
-  } catch {
+  } catch (error) {
     s.finishedAt = null;
-    toast('No se pudo finalizar. Tus series siguen abiertas; intenta de nuevo.');
+    toast(error.name === 'SessionConflictError' ? error.message : 'No se pudo finalizar. Tus series siguen abiertas; intenta de nuevo.');
     return;
   } finally {
     $('#btn-finish').disabled = false;
@@ -4624,6 +4672,7 @@ async function init() {
 
 let appUpdateRegistration = null;
 let appUpdateCheck = null;
+const appInitiallyControlled = !!navigator.serviceWorker?.controller;
 let applyingAppUpdate = false;
 let appReloadReady = false;
 let appUpdateDeadline;
@@ -4632,16 +4681,16 @@ function canApplyAppUpdate() {
   return document.documentElement.dataset.boot === 'ready' && !state.session && !state.draft && !state.edDirty && !state.rest.id && state.sessionSaveStatus === 'saved' && !$('#sheet-backdrop').classList.contains('show');
 }
 
-function showAppUpdate(message = 'Hay una nueva versión disponible.') {
+function showAppUpdate(message = 'Nueva versión disponible') {
   let notice = $('#app-update');
   if (!notice) {
     notice = document.createElement('section');
     notice.id = 'app-update';
     notice.className = 'app-update';
     notice.setAttribute('aria-live', 'polite');
-    $('#app').prepend(notice);
+    document.body.append(notice);
   }
-  notice.innerHTML = `<p>${esc(message)}</p><div><button type="button" class="btn btn-primary" id="app-update-apply">Actualizar</button><button type="button" class="btn btn-ghost" id="app-update-later">Más tarde</button></div>`;
+  notice.innerHTML = `<span class="app-update-icon" aria-hidden="true">${ED_ICON.restore}</span><p>${esc(message)}</p><button type="button" class="app-update-action" id="app-update-apply">Actualizar</button><button type="button" class="app-update-close" id="app-update-later" aria-label="Más tarde" title="Más tarde">×</button>`;
   notice.hidden = false;
   $('#app-update-later').onclick = () => { notice.hidden = true; };
   $('#app-update-apply').onclick = () => {
@@ -4661,7 +4710,7 @@ function showAppUpdate(message = 'Hay una nueva versión disponible.') {
 
 function watchAppUpdates(registration) {
   appUpdateRegistration = registration;
-  let controlled = !!navigator.serviceWorker.controller;
+  let controlled = appInitiallyControlled;
   const offer = () => {
     if (navigator.serviceWorker.controller && registration.waiting) {
       $('#update-status').textContent = 'Nueva versión disponible';

@@ -142,6 +142,12 @@ export function correctSessionDetails(session, changes, at = Date.now()) {
     if (weight === '') {
       if (tracking?.sets?.[movementId]) tracking.sets[movementId][index] = null;
       if (tracking?.repDrafts?.[movementId]) delete tracking.repDrafts[movementId][index];
+      if (hasReps && reps !== null && !String(originalValues?.[index] ?? '').trim()) {
+        const data = updated.entries._training ||= { version: 1 };
+        data.repDrafts ||= {};
+        data.repDrafts[movementId] ||= {};
+        data.repDrafts[movementId][index] = reps;
+      }
       continue;
     }
     const previous = setRecord(session, movementId, index);

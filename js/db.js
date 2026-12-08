@@ -17,7 +17,7 @@ let dbPromise = null;
 
 function openDB() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  const opening = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -40,9 +40,19 @@ function openDB() {
         db.createObjectStore(STORE_EXERCISES, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const connection = req.result;
+      const release = () => { if (dbPromise === opening) dbPromise = null; };
+      connection.onversionchange = () => { connection.close(); release(); };
+      connection.onclose = release;
+      resolve(connection);
+    };
     req.onerror = () => reject(req.error);
+  }).catch(error => {
+    if (dbPromise === opening) dbPromise = null;
+    throw error;
   });
+  dbPromise = opening;
   return dbPromise;
 }
 
@@ -67,9 +77,23 @@ function stamp(record) {
  * la volvería a bajar del servidor.
  */
 async function softDelete(store, id) {
-  const rec = await tx(store, 'readonly', s => s.get(id));
-  if (!rec || rec.deletedAt) return;
-  return tx(store, 'readwrite', s => s.put(stamp({ ...rec, deletedAt: Date.now() })));
+  const connection = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = connection.transaction(store, 'readwrite');
+    const records = transaction.objectStore(store);
+    let result, failure;
+    transaction.oncomplete = () => resolve(result);
+    transaction.onabort = () => reject(failure || transaction.error || new Error('No se pudo eliminar el registro.'));
+    transaction.onerror = () => { failure ||= transaction.error; };
+    const request = records.get(id);
+    request.onsuccess = () => {
+      try {
+        if (!request.result || request.result.deletedAt) return;
+        result = stamp({ ...request.result, deletedAt: Date.now() });
+        records.put(result);
+      } catch (error) { failure = error; transaction.abort(); }
+    };
+  });
 }
 
 async function softDeleteAll(store) {
@@ -139,7 +163,7 @@ export const db = {
     });
   },
 
-  updateSession: async (expected, update) => {
+  updateSession: async (expected, update, { restoreDeleted = false } = {}) => {
     const connection = await openDB();
     return new Promise((resolve, reject) => {
       const transaction = connection.transaction(STORE_SESSIONS, 'readwrite');
@@ -153,7 +177,7 @@ export const db = {
       request.onsuccess = () => {
         try {
           const current = request.result;
-          if (!current || current.deletedAt || !current.finishedAt || JSON.stringify(current) !== JSON.stringify(expected)) {
+          if (!current || (restoreDeleted ? !current.deletedAt : current.deletedAt) || !current.finishedAt || JSON.stringify(current) !== JSON.stringify(expected)) {
             const error = new Error('Este entrenamiento cambió en otra ventana o ya no está disponible. Vuelve a abrirlo antes de corregirlo.');
             error.name = 'SessionConflictError';
             throw error;
@@ -300,25 +324,32 @@ export const db = {
       };
     });
   },
-  putSession: async session => {
+  putSession: async (session, expectedUpdatedAt = session.updatedAt) => {
     const connection = await openDB();
     return new Promise((resolve, reject) => {
       const transaction = connection.transaction(STORE_SESSIONS, 'readwrite');
       const store = transaction.objectStore(STORE_SESSIONS);
-      let failure;
-      transaction.oncomplete = () => resolve(session.id);
+      let failure, result;
+      transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(failure || transaction.error || new Error('No se pudo guardar el entrenamiento.'));
       transaction.onerror = () => { failure ||= transaction.error; };
       const request = store.get(session.id);
       request.onsuccess = () => {
         try {
-          const closedAt = request.result?.entries?._autoFinish?.closedAt;
-          if (closedAt && (!session.finishedAt || session.entries?._autoFinish?.closedAt !== closedAt)) {
-            const error = new Error('Esta sesion ya se cerro automaticamente. Revisa el registro guardado antes de editar.');
+          const current = request.result;
+          if (current?.deletedAt || current?.finishedAt) {
+            const error = new Error('Este entrenamiento ya termino o se elimino en otra ventana. Revisa el historial antes de editar.');
             error.name = 'SessionConflictError';
             throw error;
           }
-          store.put(stamp(session));
+          if (current?.updatedAt !== expectedUpdatedAt) {
+            const error = new Error('Este entrenamiento cambio en otra ventana. Tus cambios siguen en pantalla; revisa la version guardada antes de continuar.');
+            error.name = 'SessionConflictError';
+            throw error;
+          }
+          result = stamp(session);
+          result.updatedAt = Math.max(result.updatedAt, Number.isFinite(current?.updatedAt) ? current.updatedAt + 1 : 0);
+          store.put(result);
         } catch (error) { failure = error; transaction.abort(); }
       };
     });

@@ -91,6 +91,7 @@ export function bindDisclosures(root) {
 export function bindAdaptiveTabbar(bar, blocked = () => false) {
   const mobile = matchMedia('(max-width:700px)');
   const position = () => Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight));
+  let viewportWidth = innerWidth;
   let previous = position();
   let travel = 0;
   let frame = 0;
@@ -114,7 +115,15 @@ export function bindAdaptiveTabbar(bar, blocked = () => false) {
     else if (travel < -14) { bar.classList.remove('nav-compact'); travel = 0; }
   };
   addEventListener('scroll', () => { if (!frame) frame = requestAnimationFrame(update); }, {passive:true});
-  addEventListener('resize', reset, {passive:true});
+  addEventListener('resize', () => {
+    if (innerWidth !== viewportWidth || blocked() || document.activeElement?.matches('input,textarea,select')) {
+      viewportWidth = innerWidth;
+      reset();
+    } else {
+      previous = position();
+      travel = 0;
+    }
+  }, {passive:true});
   mobile.addEventListener('change', reset);
   preference.addEventListener('change', reset);
   bar.addEventListener('pointerdown', () => { pressing = true; });

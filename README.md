@@ -8,7 +8,7 @@
 
 Una app de entrenamiento personal que funciona sin conexión, conserva tu historial y convierte tus registros en una colección de progreso.
 
-![Versión](https://img.shields.io/badge/versión-2.9.16-5B3DF5?style=flat-square)
+![Versión](https://img.shields.io/badge/versión-2.9.21-5B3DF5?style=flat-square)
 ![PWA](https://img.shields.io/badge/PWA-offline--first-087982?style=flat-square)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES_modules-F7DF1E?style=flat-square&logo=javascript&logoColor=14141a)
 ![Nube opcional](https://img.shields.io/badge/Supabase-opcional-167D36?style=flat-square)
@@ -25,7 +25,7 @@ REAWAKEN es una **PWA de registro de entrenamiento**, diseñada para consultarse
 
 Desde el 14 de octubre de 2026, el alcance es **uso exclusivo de Miguel**: sin marketplace, comunidad, rankings ni reseñas para terceros. La petición del 15 de octubre prioriza estética y mejoras de uso diario, sin exigir identificar kg o lb ni cambiar datos reales.
 
-Esta carpeta corresponde a **2.9.16**. En Historial > sesión > Editar sesión se pueden completar series vacías, corregir pesos y reps, marcar lo realizado y editar notas y duración. Se conservan las fechas, el plan original y las unidades conocidas; el guardado detecta cambios concurrentes y permite cancelar. Las pruebas automatizadas no sustituyen Safari/PWA físico. Los datos personales no forman parte de los recursos publicables.
+Esta carpeta corresponde a **2.9.21**. El editor del historial reutiliza las casillas del entrenamiento y conserva borradores de reps y duración. El guardado local detecta cambios entre ventanas, impide reabrir sesiones terminadas o eliminadas desde una copia antigua y permite recuperarse de errores de almacenamiento. Eliminar y Deshacer comprueban conflictos antes de escribir. La navegación es más suave y las actualizaciones aparecen en una barra flotante inferior, con aceptación explícita y protección del trabajo pendiente. Las pruebas automatizadas no sustituyen Safari/PWA físico ni validan todos los conflictos de nube. Los datos personales no forman parte de los recursos publicables.
 
 La idea es sencilla: **registrar lo que hiciste sin convertir cada serie en un formulario**. Las repeticiones del plan ya están visibles, el peso anterior sirve de referencia y puedes corregir lo necesario directamente en el ejercicio.
 
