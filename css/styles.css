@@ -829,14 +829,13 @@ body:has(#sheet-backdrop.show) .app-update { visibility: hidden; }
   position: absolute;
   top: 6px;
   bottom: 6px;
-  left: 6px;
+  left: calc(6px + var(--nav-index) * (25% - 2px));
   width: calc((100% - 24px) / 4);
   border: 1px solid var(--stroke-strong);
   border-radius: 28px;
   background: var(--nav-active-fill);
   box-shadow: inset 0 1px 1px var(--glass-highlight), 0 3px 10px -5px var(--shadow);
-  transform: translateX(calc(var(--nav-index) * (100% + 4px)));
-  transition: transform var(--nav-slide) var(--nav-ease);
+  transition: left var(--nav-slide) var(--nav-ease);
   pointer-events: none;
 }
 .tab {
