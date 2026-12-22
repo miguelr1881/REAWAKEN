@@ -173,6 +173,12 @@ export function comparisonKey(movement, choice) {
   return JSON.stringify([exerciseNameKey(movement.name), movement.reps, normalizeExercise(movement.note), choice.variant, normalizeExercise(choice.label), choice.unit, assisted(movement), equipmentAliases(movement)[0]]);
 }
 
+export function personalRecordKey(movement, record) {
+  const target = repTarget(movement);
+  const inRange = target && record.reps >= target.min && record.reps <= target.max;
+  return JSON.stringify([comparisonKey(inRange ? { ...movement, reps: String(record.reps) } : movement, record), record.reps]);
+}
+
 export function isComparableSetRecord(record) {
   return Boolean(record && Number.isFinite(record.load) && record.load >= 0 &&
     Number.isInteger(record.reps) && record.reps >= 1 && record.reps <= 99 &&
@@ -193,17 +199,21 @@ export function personalBestForSet(session, movement, index, sessions, dayFor) {
   if (!repTarget(movement) || assisted(movement)) return null;
   const current = setRecord(session, movement.id, index);
   if (!isComparableSetRecord(current)) return null;
-  const key = comparisonKey(movement, current);
+  const key = personalRecordKey(movement, current);
   let best = null;
   for (const previous of sessions) {
     if (previous.id === session.id || previous.deletedAt || !previous.finishedAt ||
         previous.startedAt >= session.startedAt || !previous.routineSnapshot) continue;
-    const original = comparableMovementInDay(dayFor(previous), movement, current)?.movement;
-    if (!original) continue;
-    for (let offset = 0; offset < (previous.entries?.[original.id]?.length || 0); offset++) {
-      const record = setRecord(previous, original.id, offset);
-      if (!isComparableSetRecord(record) || record.reps !== current.reps || comparisonKey(original, record) !== key) continue;
-      if (best === null || record.load > best) best = record.load;
+    const matches = (dayFor(previous)?.blocks || []).flatMap(block => block.movements
+      .filter(original => repTarget(original) && personalRecordKey(original, current) === key)
+      .map(original => ({ block, original })));
+    if (matches.length > 1 && !matches.some(({ original }) => original.id === movement.id)) continue;
+    for (const { block, original } of matches) {
+      for (let offset = 0; offset < block.sets; offset++) {
+        const record = setRecord(previous, original.id, offset);
+        if (!isComparableSetRecord(record) || personalRecordKey(original, record) !== key) continue;
+        if (best === null || record.load > best) best = record.load;
+      }
     }
   }
   return best;

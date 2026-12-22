@@ -26,12 +26,15 @@ const listeners = new Set();
 let pendingSync = null;
 let lastError = null;
 const SYNC_OWNER_META = 'syncDataOwner';
+const DEFAULT_URL = 'https://izneyvdlthcwalpdzton.supabase.co';
+const DEFAULT_KEY = 'sb_publishable_1kIJr5cGohmdnLc07l-8FQ_POa32MXh';
 export const onSyncChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const emit = () => listeners.forEach(fn => fn(status()));
 
 export function status() {
   return {
     configured: Boolean(state.url && state.anonKey),
+    defaultProject: state.url === DEFAULT_URL && state.anonKey === DEFAULT_KEY,
     signedIn: Boolean(state.session?.access_token),
     email: state.session?.user?.email || null,
     online: navigator.onLine,
@@ -42,10 +45,9 @@ export function status() {
 
 export async function loadConfig() {
   const cfg = await db.getMeta('supabase');
-  if (cfg?.url && cfg?.anonKey) {
-    state.url = cfg.url.replace(/\/+$/, '');
-    state.anonKey = cfg.anonKey;
-  }
+  const custom = Boolean(cfg?.url && cfg?.anonKey);
+  state.url = custom ? cfg.url.replace(/\/+$/, '') : DEFAULT_URL;
+  state.anonKey = custom ? cfg.anonKey : DEFAULT_KEY;
   state.session = (await db.getMeta('supabaseSession')) || null;
   emit();
   return status();
@@ -77,7 +79,9 @@ export async function saveConfig(url, anonKey) {
 }
 
 export async function forgetConfig() {
-  state.url = state.anonKey = state.session = null;
+  state.url = DEFAULT_URL;
+  state.anonKey = DEFAULT_KEY;
+  state.session = null;
   await db.setMeta('supabase', null);
   await db.setMeta('supabaseSession', null);
   emit();
@@ -159,6 +163,17 @@ async function rest(table, { method = 'GET', query = '', body, prefer } = {}) {
 
 /* ============================== Mapeo ============================== */
 
+function routineDetails(record) {
+  const details = {};
+  if (typeof record.archived === 'boolean') details.archived = record.archived;
+  if (typeof record.source === 'string') details.source = record.source;
+  if (record.generation && typeof record.generation === 'object' && !Array.isArray(record.generation)) details.generation = record.generation;
+  for (const key of ['createdAt', 'lastUsedAt', 'userModifiedAt', 'deletedAt']) {
+    if (Number.isSafeInteger(record[key])) details[key] = record[key];
+  }
+  return details;
+}
+
 const toRemote = {
   sessions: (s, uid) => ({
     id: s.id, user_id: uid, day_id: s.dayId,
@@ -172,7 +187,7 @@ const toRemote = {
   }),
   routines: (r, uid) => ({
     id: r.id, user_id: uid, name: r.name, days: r.days,
-    ...(r.profile ? { profile: normalizeProfile(r.profile) } : {}),
+    profile: { ...(r.profile ? normalizeProfile(r.profile) : {}), _routine: routineDetails(r) },
     active: Boolean(r.active), updated_at: r.updatedAt || Date.now()
   })
 };
@@ -191,7 +206,11 @@ const toLocal = {
     deletedAt: r.deleted_at ? Number(r.deleted_at) : undefined,
     updatedAt: Number(r.updated_at)
   }),
-  routines: (r) => ({ id: r.id, name: r.name, days: r.days || [], active: r.active, ...(r.profile ? { profile: normalizeProfile(r.profile) } : {}), updatedAt: Number(r.updated_at) })
+  routines: (r) => ({
+    id: r.id, name: r.name, days: r.days || [], active: r.active,
+    ...(r.profile && (!r.profile._routine || 'name' in r.profile) ? { profile: normalizeProfile(r.profile) } : {}),
+    ...routineDetails(r.profile?._routine || {}), updatedAt: Number(r.updated_at)
+  })
 };
 
 const readers = {
@@ -209,7 +228,7 @@ const writers = {
 /* ============================== Sincronización ============================== */
 
 function routineContentKey(routine) {
-  return JSON.stringify({
+  return accountKey({
     name: String(routine?.name || ''),
     days: Array.isArray(routine?.days) ? routine.days : []
   });
@@ -227,6 +246,20 @@ async function syncTable(table, uid) {
   const remoteRows = (await rest(table, { query: `?select=*&user_id=eq.${uid}` })) || [];
   const remote = new Map(remoteRows.map(r => [r.id, toLocal[table](r)]));
   const local = new Map((await readers[table]()).map(r => [r.id, r]));
+
+  if (table === 'routines') {
+    for (const row of remoteRows) {
+      const mine = local.get(row.id);
+      if (row.profile?._routine || !mine || mine.updatedAt !== Number(row.updated_at) ||
+          routineContentKey(mine) !== routineContentKey(row)) continue;
+      const details = routineDetails(mine);
+      if (!Object.keys(details).length) continue;
+      const result = await rest(table, { method: 'PATCH', prefer: 'return=representation',
+        query: `?user_id=eq.${encodeURIComponent(uid)}&id=eq.${encodeURIComponent(row.id)}&updated_at=eq.${mine.updatedAt}&profile->_routine=is.null&select=id`,
+        body: { profile: { ...row.profile, _routine: details } } });
+      if (!result?.length) throw new Error('La rutina cambió en otro dispositivo. Vuelve a sincronizar.');
+    }
+  }
 
   let pulled = 0;
   for (const [id, rec] of remote) {
@@ -400,7 +433,7 @@ export async function syncRepertoire({ automatic = false } = {}) {
   const owner = await db.getMeta(SYNC_OWNER_META);
   const local = await db.getMeta('repertoireLists');
   if ((owner && owner !== uid) || (local?.owner && local.owner !== uid)) throw new Error('Estas listas pertenecen a otra cuenta.');
-  if (automatic && local && (!local.revision || !local.owner || (local.dirty && !local.renameOnly))) return null;
+  if (automatic && local && owner !== uid && local.owner !== uid) return null;
   const table = 'exercise_repertoires';
   const query = `?user_id=eq.${encodeURIComponent(uid)}&select=revision,payload`;
   const rows = await rest(table, { query });

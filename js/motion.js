@@ -100,6 +100,17 @@ export function bindAdaptiveTabbar(bar, blocked = () => false) {
     previous = position();
     travel = 0;
   };
+  let switchTimer;
+  const switchView = () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (bar.matches('.nav-compact, .nav-switching')) {
+      clearTimeout(switchTimer);
+      bar.classList.add('nav-switching');
+      switchTimer = setTimeout(() => bar.classList.remove('nav-switching'), 240);
+    }
+    reset();
+  };
   const update = () => {
     frame = 0;
     const current = position();
@@ -131,7 +142,7 @@ export function bindAdaptiveTabbar(bar, blocked = () => false) {
   addEventListener('pointercancel', () => { pressing = false; });
   bar.addEventListener('focusin', event => { if (event.target.matches(':focus-visible')) reset(); });
   new MutationObserver(() => { if (blocked()) reset(); }).observe(document.body, {attributes:true, attributeFilter:['class']});
-  return reset;
+  return switchView;
 }
 
 preference.addEventListener('change', () => {

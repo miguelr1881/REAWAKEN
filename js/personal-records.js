@@ -1,4 +1,4 @@
-import { comparisonKey, personalBestForSet, setRecord } from './intelligence.js';
+import { personalRecordKey, personalBestForSet, setRecord } from './intelligence.js';
 
 export function sessionPersonalRecords(session, sessions) {
   if (!session?.finishedAt || session.deletedAt || !session.routineSnapshot) return [];
@@ -11,7 +11,7 @@ export function sessionPersonalRecords(session, sessions) {
         const previous = personalBestForSet(session, movement, index, sessions, item => item.routineSnapshot);
         const record = setRecord(session, movement.id, index);
         if (previous === null || !record || record.load <= previous) continue;
-        const key = JSON.stringify([movement.id, comparisonKey(movement, record), record.reps]);
+        const key = personalRecordKey(movement, record);
         if (!records.has(key) || records.get(key).load < record.load) {
           records.set(key, { movementId: movement.id, name: movement.name, sessionId: session.id, index,
             load: record.load, reps: record.reps, unit: record.unit, label: record.label, previous });

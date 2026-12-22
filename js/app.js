@@ -5,7 +5,7 @@ import { INBODY_FIELDS, parseInBody, formatValue, consistency, fieldMeta } from 
 import { parseRoutineText, sanitizeRoutine, DAY_ACCENTS } from './routine-parser.js';
 import { extractRoutinePdf } from './routine-pdf.js';
 import { EXERCISE_CATALOG, PLYOMETRICS } from './exercise-catalog.js';
-import * as sync from './sync.js?v=2.9.41';
+import * as sync from './sync.js?v=2.9.46';
 import { MUSCLE_GROUPS, exerciseFocus, exerciseGroups, imageSearchUrl, muscleAtlas, dayFocus } from './exercise-info.js';
 import { EMPTY_PROFILE, normalizeProfile, validProfileDate, monthlyInBody, validatePersonalProfile } from './profile.js';
 import { isSoloCardio, sessionDuration, trainingAchievements } from './progress.js';
@@ -18,7 +18,7 @@ import { sessionPersonalRecords } from './personal-records.js';
 import { generateRoutine, conditioningChoices, repertoireLists, routineBalance } from './routine-generator.js?v=2.9.33';
 import { exerciseRatingKey, exerciseRating, ratingEntries, pendingRatings, resetSourceRatings, validateExerciseRatings } from './exercise-ratings.js?v=2.9.33';
 
-const APP_VERSION = '2.9.42';
+const APP_VERSION = '2.9.46';
 const jumpsByName = new Map(PLYOMETRICS.map(item => [movementNameKey(item.name), item]));
 
 /* ============================== Estado ============================== */
@@ -761,11 +761,12 @@ function renderSoloCardio() {
 }
 
 function attendanceSessions(finished) {
-  const dates = new Set(finished.filter(session => !isSoloCardio(session)).map(session => new Date(session.startedAt).toDateString()));
+  const dates = new Set();
+  const now = Date.now();
   return finished.filter(session => {
-    if (!isSoloCardio(session)) return true;
-    const date = new Date(session.startedAt).toDateString();
-    if (dates.has(date)) return false;
+    const date = dateKey(session.startedAt);
+    if (dates.has(date) || session.deletedAt || session.startedAt > now ||
+        (!isSoloCardio(session) && !achievementProgress(session).done)) return false;
     dates.add(date);
     return true;
   });
@@ -788,7 +789,7 @@ function renderHome() {
   $('#stat-week').textContent = `${attendance.filter(s => s.startedAt >= weekStart(Date.now())).length}/${state.profile.daysPerWeek}`;
   $('#stat-total').textContent = finished.length;
   $('#stat-streak').textContent = calcWeekStreak(attendance);
-  $('#stat-streak').parentElement.title = `Racha: semanas con al menos ${state.profile.daysPerWeek} sesiones`;
+  $('#stat-streak').parentElement.title = `Racha: semanas con al menos ${plural(state.profile.daysPerWeek, 'día activo', 'días activos')}`;
   const activeName = activeRoutineRecord()?.name;
   $('#routine-heading').textContent = `${activeName || 'Tu rutina'} · ${plural(state.routine.length, 'día', 'días')}`;
   const today = new Date().toDateString();
@@ -1871,6 +1872,7 @@ async function loadRoutine() {
   const legacyProfile = active?.id === ROUTINE_ID || active?.source === 'legacy';
   const fallbackProfile = state.personalProfile || (legacyProfile ? PROFILE : EMPTY_PROFILE);
   state.profile = normalizeProfile(active?.profile || {}, fallbackProfile);
+  if (state.routine.length) state.profile.daysPerWeek = Math.min(7, state.routine.length);
 
   await rebuildExerciseLibrary();
 }
@@ -2082,6 +2084,7 @@ async function duplicateRoutine(id) {
   });
   await loadRoutine();
   openRoutineCatalog();
+  scheduleAccountBackup();
   toast('Rutina duplicada');
 }
 
@@ -2106,6 +2109,7 @@ async function changeRoutineArchive(id, archived, revision = state.routineRevisi
     committed = true;
     await loadRoutine();
     openRoutineCatalog();
+    scheduleAccountBackup();
     toast(archived ? 'Rutina archivada' : 'Rutina restaurada');
   } catch (error) {
     console.error('No se pudo actualizar el archivo de rutinas.', error);
@@ -2281,10 +2285,11 @@ async function openRoutineCatalog(initialTab = 'plans') {
       if (file.size > 1000000) throw new Error('El archivo supera 1 MB.');
       const data = JSON.parse(await file.text());
       const lists = repertoireLists(data);
-      if (!fileInput.isConnected || (state.repertoires.length && !confirm('¿Reemplazar las listas locales? Tus rutinas y calificaciones se conservan.'))) return;
+      if (!fileInput.isConnected || (state.repertoires.length && !confirm('¿Reemplazar las listas y su respaldo al sincronizar? Tus rutinas y calificaciones se conservan.'))) return;
       const current = await db.getMeta('repertoireLists');
       await db.setMeta('repertoireLists', { version: 1, lists: data.lists, owner: current?.owner, revision: current?.revision, dirty: true });
       state.repertoires = lists;
+      scheduleAccountBackup();
       if (fileInput.isConnected) await openRoutineCatalog('lists');
     } catch (error) {
       listError.textContent = error instanceof SyntaxError ? 'Selecciona un archivo JSON de repertorio válido.' : error.message;
@@ -3407,17 +3412,17 @@ function renderConsistency() {
   const streak = calcWeekStreak(attendance);
   $('#body-sub').textContent = '';
   $('#body-slot').innerHTML = `<section class="week-pulse">
-    <div class="week-ring" role="progressbar" aria-label="Objetivo semanal de sesiones" aria-valuemin="0" aria-valuemax="${goal}" aria-valuenow="${Math.min(weekly, goal)}" aria-valuetext="${weekly} de ${goal} sesiones">
+    <div class="week-ring" role="progressbar" aria-label="Objetivo semanal de días activos" aria-valuemin="0" aria-valuemax="${goal}" aria-valuenow="${Math.min(weekly, goal)}" aria-valuetext="${weekly} de ${plural(goal, 'día', 'días')}">
       <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51"/><circle cx="60" cy="60" r="51" pathLength="100" stroke-dasharray="${Math.min(100, weekly / goal * 100)} 100" stroke-linecap="${weekly ? 'round' : 'butt'}"/></svg>
       <strong>${weekly}<small> / ${goal}</small></strong></div>
-    <div><span class="eyebrow">Esta semana</span><h2>${weekly >= goal ? 'Meta cumplida' : weekly ? plural(goal - weekly, 'sesión pendiente', 'sesiones pendientes') : `Meta: ${plural(goal, 'sesión', 'sesiones')}`}</h2>${streak ? `<span>Racha de ${plural(streak, 'semana', 'semanas')}</span>` : ''}</div>
+    <div><span class="eyebrow">Esta semana</span><h2>${weekly >= goal ? 'Meta cumplida' : weekly ? plural(goal - weekly, 'día pendiente', 'días pendientes') : `Meta: ${plural(goal, 'día', 'días')}`}</h2>${streak ? `<span>Racha de ${plural(streak, 'semana', 'semanas')}</span>` : ''}</div>
     </section><h2 class="section-title">Últimas seis semanas</h2>
     <div class="week-axis" aria-hidden="true"><span></span>${['L','M','X','J','V','S','D'].map(label => `<span>${label}</span>`).join('')}</div>
     <div class="consistency-weeks">${weeks.map(week => `<div><span>${fmtDate(week.at, { day: 'numeric', month: 'short' })}</span>${Array.from({length: 7}, (_, offset) => {
       const date = new Date(week.at); date.setDate(date.getDate() + offset);
       const key = dateKey(date.getTime()), count = dates.get(key) || 0;
       return `<span class="week-dot${count ? ' trained' : ''}${key === today ? ' current' : ''}${key > today ? ' future' : ''}" role="img" aria-label="${fmtDate(date)}: ${key > today ? 'pendiente' : plural(count, 'sesión', 'sesiones')}"></span>`;
-    }).join('')}<b aria-label="${week.count} de ${goal} sesiones">${week.count}</b></div>`).join('')}</div>
+    }).join('')}<b aria-label="${week.count} de ${plural(goal, 'día', 'días')}">${week.count}</b></div>`).join('')}</div>
     <div class="history-totals consistency-totals"><div><strong>${finished.length}</strong><span>Sesiones totales</span></div><div><strong>${dates.size}</strong><span>Días activos</span></div></div>`;
 }
 
@@ -3767,11 +3772,13 @@ function openMeasureSheet(measure) {
 
 /* ---------- Terminar sesión ---------- */
 
+function achievementProgress(session) {
+  if (sessionDay(session)) return sessionProgress(session);
+  return { done: Object.values(session.entries || {}).filter(Array.isArray).flat().filter(recordedSet).length, total: 0 };
+}
+
 function achievementState() {
-  return trainingAchievements(state.sessions, session => {
-    if (sessionDay(session)) return sessionProgress(session);
-    return { done: Object.values(session.entries || {}).filter(Array.isArray).flat().filter(recordedSet).length, total: 0 };
-  }, state.profile.daysPerWeek);
+  return trainingAchievements(state.sessions, achievementProgress, state.profile.daysPerWeek);
 }
 
 function openFunctions() {
@@ -4330,17 +4337,17 @@ async function renderSync() {
   const slot = $('#sync-slot');
   const last = await db.getMeta('lastAccountBackup');
 
-  if (!st.configured) {
+  if (!st.configured || (st.defaultProject && !st.signedIn)) {
     slot.innerHTML = `<div class="list-card">
       <button class="list-row" id="btn-sync-setup">
         <div class="lr-icon" style="background:color-mix(in srgb, #0A84FF 22%, transparent);color:#0A84FF">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 01-9 9 9 9 0 01-7.6-4.2M3 12a9 9 0 019-9 9 9 0 017.6 4.2"/><path d="M21 3v5h-5M3 21v-5h5"/></svg>
         </div>
-        <div class="lr-body"><strong>Conectar Supabase</strong><small>Para que tus datos vivan también en la nube</small></div>
+        <div class="lr-body"><strong>Iniciar sesión</strong><small>Recupera tus entrenamientos y rutinas</small></div>
         <svg class="chev" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 1l6 6-6 6"/></svg>
       </button>
     </div>`;
-    $('#btn-sync-setup').onclick = openSyncSetup;
+    $('#btn-sync-setup').onclick = () => openSyncLogin(true);
     return;
   }
 
@@ -4426,14 +4433,14 @@ function openSyncSetup() {
   };
 }
 
-function openSyncLogin() {
+function openSyncLogin(defaultProject = false) {
   openSheet(`
     <div class="grabber"></div>
     <h2>Tu cuenta</h2>
     <p>Usa el mismo correo en todos tus dispositivos para que compartan los datos.</p>
     <div class="field" style="margin-bottom:10px">
       <label for="sb-email">Correo</label>
-      <input id="sb-email" type="email" autocapitalize="off" autocorrect="off" spellcheck="false" style="font-size:16px" />
+      <input id="sb-email" type="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" style="font-size:16px" />
     </div>
     <div class="field" style="margin-bottom:16px">
       <label for="sb-pass">Contraseña</label>
@@ -4441,8 +4448,10 @@ function openSyncLogin() {
     </div>
     <button class="btn btn-primary" id="sb-login">Entrar</button>
     <button class="btn btn-ghost" id="sb-signup">Crear cuenta</button>
+    ${defaultProject === true ? '<button class="btn btn-ghost" id="sb-other">Usar otro proyecto</button>' : ''}
     <button class="btn btn-ghost" id="sb-cancel2">Cancelar</button>
   `);
+  if ($('#sb-other')) $('#sb-other').onclick = openSyncSetup;
   $('#sb-cancel2').onclick = closeSheet;
 
   const run = async (fn, okMsg) => {
@@ -4517,8 +4526,7 @@ async function openProfile(focusDate = false) {
       <div class="field profile-wide"><label for="profile-name">Nombre</label><input id="profile-name" autocomplete="name" maxlength="80" required value="${esc(profile.name)}"></div>
       <div class="field"><label for="profile-sport">Deporte</label><input id="profile-sport" maxlength="60" value="${esc(profile.sport)}"></div>
       <div class="field"><label for="profile-coach">Entrenador</label><input id="profile-coach" maxlength="80" value="${esc(profile.coach)}"></div>
-      <div class="field"><label for="profile-days">Días por semana</label><input id="profile-days" type="number" inputmode="numeric" min="1" max="7" step="1" required value="${profile.daysPerWeek}"></div>
-      <div class="field"><label for="profile-date">Cambio de rutina</label><input id="profile-date" type="date" min="1900-01-01" max="2100-12-31" value="${profile.routineChangeDate}"></div>
+      <div class="field profile-wide"><label for="profile-date">Cambio de rutina</label><input id="profile-date" type="date" min="1900-01-01" max="2100-12-31" value="${profile.routineChangeDate}"></div>
     </div><p id="profile-error" class="profile-error" role="alert"></p>
     <div class="sheet-form-actions"><button type="submit" class="btn btn-primary" id="profile-save">Guardar</button><button type="button" class="btn btn-ghost" id="profile-cancel">Cancelar</button></div>
   </form>`);
@@ -4529,9 +4537,9 @@ async function openProfile(focusDate = false) {
   form.onsubmit = async event => {
     event.preventDefault();
     if (saving) return;
-    const values = { name: $('#profile-name').value.trim(), sport: $('#profile-sport').value.trim(), coach: $('#profile-coach').value.trim(), daysPerWeek: Number($('#profile-days').value), routineChangeDate: $('#profile-date').value };
-    if (!values.name || !Number.isInteger(values.daysPerWeek) || values.daysPerWeek < 1 || values.daysPerWeek > 7 || (values.routineChangeDate && !validProfileDate(values.routineChangeDate))) {
-      errorLabel.textContent = 'Revisa el nombre, los días (1 a 7) y la fecha.';
+    const values = { name: $('#profile-name').value.trim(), sport: $('#profile-sport').value.trim(), coach: $('#profile-coach').value.trim(), daysPerWeek: profile.daysPerWeek, routineChangeDate: $('#profile-date').value };
+    if (!values.name || (values.routineChangeDate && !validProfileDate(values.routineChangeDate))) {
+      errorLabel.textContent = 'Revisa el nombre y la fecha.';
       return;
     }
     saving = sheetBusy = true;
@@ -4714,7 +4722,7 @@ function openTrainingPreferences() {
 function openPersonalSetup() {
   const hasData = state.sessions.length || state.measures.length || state.exercises.length || state.routines.length || state.profile.name;
   openSheet(`<span class="eyebrow">Perfil y preferencias</span><h2>Configurar entrenamiento</h2><p>${hasData ? 'Tus rutinas e historial se conservan. Cambia únicamente lo que necesites.' : 'Empieza importando el plan de tu gym. El perfil y los descansos se pueden ajustar cuando quieras.'}</p>
-    <div class="list-card"><button class="list-row" id="setup-profile"><span class="lr-body"><strong>Tu perfil</strong><small>${esc(state.profile.name || 'Opcional: nombre y objetivo semanal')}</small></span><span aria-hidden="true">›</span></button>
+    <div class="list-card"><button class="list-row" id="setup-profile"><span class="lr-body"><strong>Tu perfil</strong><small>${esc(state.profile.name || 'Opcional: nombre, deporte y entrenador')}</small></span><span aria-hidden="true">›</span></button>
     <button class="list-row" id="setup-preferences"><span class="lr-body"><strong>Preferencias de entrenamiento</strong><small>${state.restSeconds} s por defecto</small></span><span aria-hidden="true">›</span></button>
     <button class="list-row" id="setup-routines"><span class="lr-body"><strong>Mis rutinas</strong><small>${plural(state.routines.length, 'plan guardado', 'planes guardados')} · importar PDF o texto</small></span><span aria-hidden="true">›</span></button>
     <button class="list-row" id="setup-generate"><span class="lr-body"><strong>Crear rutina con mis ejercicios</strong><small>Usa los ejercicios de tus planes guardados</small></span><span aria-hidden="true">›</span></button>
@@ -5299,7 +5307,7 @@ function openRoutineGenerator(previous = {}) {
 
 async function renderSettings() {
   const profile = state.profile;
-  $('#settings-profile').innerHTML = `<span class="settings-monogram" aria-hidden="true">${esc(profile.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('') || 'R')}</span><span class="settings-profile-copy"><strong>${esc(profile.name || 'Tu perfil')}</strong><small>${esc([profile.sport, profile.coach ? `Coach ${profile.coach}` : ''].filter(Boolean).join(' · '))}</small></span><strong>${profile.daysPerWeek}<small>días/sem.</small></strong><svg class="profile-edit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>`;
+  $('#settings-profile').innerHTML = `<span class="settings-monogram" aria-hidden="true">${esc(profile.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('') || 'R')}</span><span class="settings-profile-copy"><strong>${esc(profile.name || 'Tu perfil')}</strong><small>${esc([profile.sport, profile.coach ? `Coach ${profile.coach}` : ''].filter(Boolean).join(' · '))}</small></span><svg class="profile-edit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>`;
   renderInBodyReminder();
   const notice = $('#storage-notice');
   $('#multimedia-audio').checked = state.multimediaAudio;
@@ -5328,17 +5336,17 @@ async function renderSettings() {
 
   const est = await storageEstimate();
   const finished = state.sessions.filter(s => s.finishedAt).length;
-  const plural = `${finished} ${finished === 1 ? 'sesión' : 'sesiones'}`;
+  const sessionCount = plural(finished, 'sesión', 'sesiones');
   const meas = `${state.measures.length} ${state.measures.length === 1 ? 'medición' : 'mediciones'}`;
   $('#storage-info').textContent = est
-    ? `${plural} · ${meas} · ${(est.usage / 1024).toFixed(0)} KB usados`
-    : `${plural} · ${meas}`;
+    ? `${sessionCount} · ${meas} · ${(est.usage / 1024).toFixed(0)} KB usados`
+    : `${sessionCount} · ${meas}`;
 
   $('#routine-change').textContent = profile.routineChangeDate ? fmtDate(new Date(profile.routineChangeDate + 'T12:00:00'), { day: 'numeric', month: 'long', year: 'numeric' }) : 'Sin fecha programada';
 
   const mv = state.routine.reduce((a, d) => a + d.blocks.reduce((b, bl) => b + bl.movements.length, 0), 0);
   const activeName = activeRoutineRecord()?.name;
-  $('#routine-summary').textContent = state.routine.length ? `${activeName ? `${activeName} · ` : ''}${state.routine.length} días · ${mv} ejercicios` : 'Sin rutina activa';
+  $('#routine-summary').textContent = state.routine.length ? `${activeName ? `${activeName} · ` : ''}${plural(profile.daysPerWeek, 'día', 'días')}/sem. · ${plural(mv, 'ejercicio', 'ejercicios')}` : 'Sin rutina activa';
   const personalCount = personalExerciseViews().length;
   $('#exercise-summary').textContent = `${personalCount} ${personalCount === 1 ? 'ejercicio guardado aquí' : 'ejercicios guardados aquí'} · ${EXERCISE_CATALOG.length} de catálogo`;
 
