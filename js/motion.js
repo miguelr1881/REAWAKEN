@@ -100,15 +100,9 @@ export function bindAdaptiveTabbar(bar, blocked = () => false) {
     previous = position();
     travel = 0;
   };
-  let switchTimer;
   const switchView = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    if (bar.matches('.nav-compact, .nav-switching')) {
-      clearTimeout(switchTimer);
-      bar.classList.add('nav-switching');
-      switchTimer = setTimeout(() => bar.classList.remove('nav-switching'), 240);
-    }
     reset();
   };
   const update = () => {
