@@ -1,4 +1,4 @@
-import { assisted, comparisonKey, isComparableSetRecord, normalizeExercise, repTarget, setRecord } from './intelligence.js';
+import { assisted, comparisonKey, equipmentAliases, exerciseNameKey, isComparableSetRecord, normalizeExercise, repTarget, setRecord } from './intelligence.js';
 import { validAutoFinishMinutes } from './training-preferences.js';
 
 const POUNDS_TO_KG = 0.45359237;
@@ -202,10 +202,13 @@ export function correctSessionWeight(session, movementId, index, value) {
 
 export function movementHistoryRows(movement, sessions, now = Date.now(), dayFor = session => session.routineSnapshot) {
   const rows = [];
+  const name = exerciseNameKey(movement.name);
+  const equipment = equipmentAliases(movement)[0];
   for (const session of sessions) {
     if (!session.finishedAt || session.deletedAt || !Number.isFinite(session.startedAt) || session.startedAt > now) continue;
     const matches = (dayFor(session)?.blocks || []).flatMap(block => block.movements)
-      .filter(item => item.kind === movement.kind && normalizeExercise(item.name) === normalizeExercise(movement.name));
+      .filter(item => item.kind === movement.kind && exerciseNameKey(item.name) === name &&
+        (!equipment || !item.equipment || equipmentAliases(item)[0] === equipment));
     const original = matches.find(item => item.id === movement.id) || (matches.length === 1 ? matches[0] : null);
     if (!original) continue;
     const values = session.entries?.[original.id];

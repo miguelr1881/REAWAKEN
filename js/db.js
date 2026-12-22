@@ -1,7 +1,7 @@
 import { backupActiveRoutines } from './backup.js';
 import { trainingPreferences, validateTrainingPreferences } from './training-preferences.js';
 import { validatePersonalProfile } from './profile.js';
-import { exerciseRatingKey, validateExerciseRatings } from './exercise-ratings.js';
+import { exerciseRating, exerciseRatingKey, ratingEntries, ratingKeys, validateExerciseRatings } from './exercise-ratings.js';
 import { autoFinishSession } from './session-history.js';
 
 // El identificador se mantiene desde la primera versión: cambiarlo borraría los datos guardados.
@@ -104,7 +104,57 @@ async function softDeleteAll(store) {
 }
 
 export const db = {
-  updateExerciseRating: async (exercise, rating, expectedRating = null) => {
+  applyAccountData: async (expected, payload, owner, revision, previous) => {
+    const connection = await openDB();
+    return new Promise((resolve, reject) => {
+      const transaction = connection.transaction([STORE_META, STORE_EXERCISES], 'readwrite');
+      const meta = transaction.objectStore(STORE_META);
+      const exercises = transaction.objectStore(STORE_EXERCISES);
+      const records = exercises.getAll();
+      const keys = ['trainingPreferences', 'personalProfile', 'theme', 'multimediaAudio'];
+      const fields = keys.map(key => meta.get(key));
+      const account = meta.get('syncDataOwner');
+      const baseline = meta.get('accountDataSync');
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error || new Error('Los datos cambiaron durante el respaldo. Vuelve a sincronizar.'));
+      baseline.onsuccess = () => {
+        if (account.result?.value !== owner || baseline.result?.value?.revision !== previous ||
+            JSON.stringify(records.result) !== JSON.stringify(expected.exercises) ||
+            fields.some((field, index) => JSON.stringify(field.result?.value) !== JSON.stringify(expected[keys[index]]))) {
+          transaction.abort();
+          return;
+        }
+        for (const record of payload.exercises) exercises.put(record);
+        for (const key of keys) if (payload[key] !== undefined) meta.put({ key, value: payload[key] });
+        meta.put({ key: 'accountDataSync', value: { owner, revision, payload } });
+      };
+    });
+  },
+
+  replaceRatings: async (expected, next, syncState = null) => {
+    const value = validateExerciseRatings(next);
+    const connection = await openDB();
+    return new Promise((resolve, reject) => {
+      const transaction = connection.transaction(STORE_META, 'readwrite');
+      const store = transaction.objectStore(STORE_META);
+      const ratings = store.get('exerciseRatings');
+      const owner = store.get('syncDataOwner');
+      const baseline = store.get('ratingsSync');
+      transaction.oncomplete = () => resolve(value);
+      transaction.onabort = () => reject(transaction.error || new Error('Las valoraciones cambiaron. Vuelve a abrir la lista.'));
+      baseline.onsuccess = () => {
+        if (JSON.stringify(ratings.result?.value ?? {}) !== JSON.stringify(expected) ||
+            (syncState && (owner.result?.value !== syncState.owner || baseline.result?.value?.revision !== syncState.previous))) {
+          transaction.abort();
+          return;
+        }
+        store.put({ key: 'exerciseRatings', value });
+        if (syncState) store.put({ key: 'ratingsSync', value: { owner: syncState.owner, revision: syncState.revision, ratings: value } });
+      };
+    });
+  },
+
+  updateExerciseRating: async (exercise, rating, expectedRating = null, expectedEntries = []) => {
     const key = exerciseRatingKey(exercise);
     validateExerciseRatings({ [key]: rating === null ? 1 : rating });
     const connection = await openDB();
@@ -119,9 +169,18 @@ export const db = {
       request.onsuccess = () => {
         try {
           result = validateExerciseRatings(request.result?.value);
-          if ((result[key] ?? null) !== expectedRating) throw new Error('La calificacion cambio en otra ventana. Vuelve a abrir la lista.');
-          if (rating === null) delete result[key];
-          else result[key] = rating;
+          const entries = ratingEntries(exercise, result);
+          if (exerciseRating(exercise, result) !== expectedRating || (expectedRating === null && JSON.stringify(entries) !== JSON.stringify(expectedEntries))) {
+            throw new Error('La calificacion cambio en otra ventana. Vuelve a abrir la lista.');
+          }
+          const scoped = exercise.ratingSource && ratingKeys(exercise, exercise.ratingSource);
+          if (scoped && scoped.some(alias => Object.hasOwn(result, alias))) {
+            for (const alias of scoped) delete result[alias];
+            result[exerciseRatingKey(exercise, exercise.ratingSource)] = rating ?? 0;
+          } else {
+            for (const [alias] of entries) delete result[alias];
+            if (rating !== null) result[key] = rating;
+          }
           store.put({ key: 'exerciseRatings', value: result });
         } catch (error) {
           failure = error;
@@ -356,7 +415,9 @@ export const db = {
   },
   putSessionRaw: (s) => tx(STORE_SESSIONS, 'readwrite', st => st.put(s)),
   getSession: (id) => tx(STORE_SESSIONS, 'readonly', st => st.get(id)),
-  deleteSession: (id) => softDelete(STORE_SESSIONS, id),
+  deleteSession: (id, expected) => expected && expected.id === id
+    ? db.updateSession(expected, current => ({ ...current, deletedAt: Date.now() }))
+    : softDelete(STORE_SESSIONS, id),
   allSessions: () => tx(STORE_SESSIONS, 'readonly', st => st.getAll()),
   clearSessions: () => softDeleteAll(STORE_SESSIONS),
 

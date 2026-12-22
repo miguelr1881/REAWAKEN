@@ -1,4 +1,4 @@
-const CACHE = 'reawaken-v72';
+const CACHE = 'reawaken-v94';
 const ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const ASSETS = [
   './js/routine-generator.js',
   './js/training-ui.js',
   './js/exercise-info.js',
+  './js/vendor/anatomy/body-3.2.0.js',
   './js/exercise-catalog.js',
   './js/exercise-ratings.js',
   './js/db.js',
@@ -37,6 +38,14 @@ const ASSETS = [
   './icons/battery-charging.svg',
   './icons/chart-column.svg',
   './icons/clipboard-check.svg',
+  './icons/timer.svg',
+  './icons/volume-2.svg',
+  './icons/audio-lines.svg',
+  './icons/star.svg',
+  './icons/calendar-days.svg',
+  './icons/activity.svg',
+  './icons/sliders-horizontal.svg',
+  './icons/book-open.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/launch-portrait-dark.png',

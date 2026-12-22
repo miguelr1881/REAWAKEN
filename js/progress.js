@@ -1,3 +1,7 @@
+export function isSoloCardio(session) {
+  return session.entries?._activity === 'solo-cardio';
+}
+
 export function sessionDuration(session) {
   const minutes = session.entries?._durationMinutes;
   return Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440
@@ -19,7 +23,8 @@ function localWeek(timestamp) {
 export function trainingAchievements(sessions, progressFor, weeklyGoal, now = Date.now()) {
   const finished = sessions.filter(session => session.finishedAt && !session.deletedAt && session.startedAt <= now)
     .map(session => ({ session, progress: progressFor(session) }))
-    .filter(item => item.progress.done > 0);
+    .filter(item => item.progress.done > 0 || isSoloCardio(item.session));
+  const withSets = finished.filter(item => item.progress.done > 0);
   const weeks = new Map();
   for (const { session } of finished) {
     const key = localWeek(session.startedAt);
@@ -33,7 +38,7 @@ export function trainingAchievements(sessions, progressFor, weeklyGoal, now = Da
   const days = new Set(finished.map(item => localDay(item.session.startedAt))).size;
   const names = ['Inicio', 'Base', 'Ritmo', 'Constancia', 'Consolidación', 'Dominio', 'Maestría', 'Legado'];
   const metrics = [
-    { key: 'sessions', value: finished.length, targets: [1, 5, 20, 40, 75, 120, 180, 250], titles: ['Primer paso', 'Tomando ritmo', 'Base sólida', 'Cuarenta y contando', 'Ya es costumbre', 'Trayectoria propia', 'Veterano del gym', 'Un cuarto de mil'], description: target => `Finaliza ${target} ${target === 1 ? 'sesión' : 'sesiones'} con series registradas.` },
+    { key: 'sessions', value: withSets.length, targets: [1, 5, 20, 40, 75, 120, 180, 250], titles: ['Primer paso', 'Tomando ritmo', 'Base sólida', 'Cuarenta y contando', 'Ya es costumbre', 'Trayectoria propia', 'Veterano del gym', 'Un cuarto de mil'], description: target => `Finaliza ${target} ${target === 1 ? 'sesión' : 'sesiones'} con series registradas.` },
     { key: 'days', value: days, targets: [2, 5, 15, 30, 60, 100, 150, 200], titles: ['Volviste', 'Cinco días tuyos', 'Quince apariciones', 'Un mes de días', 'Sesenta motivos', 'Cien días presentes', 'Huella de constancia', 'Doscientos días'], description: target => `Entrena en ${target} días distintos, sin necesidad de que sean seguidos.` },
     { key: 'series', value: series, targets: [25, 100, 300, 750, 1500, 2500, 4000, 6000], titles: ['Serie a serie', 'Cada serie cuenta', 'Trescientas razones', 'Trabajo acumulado', 'Mil quinientas', 'Archivo de esfuerzo', 'Cuatro mil series', 'Colección de seis mil'], description: target => `Acumula ${target} series registradas en sesiones finalizadas.` },
     { key: 'complete', value: complete, targets: [1, 3, 8, 15, 25, 40, 65, 100], titles: ['De principio a fin', 'Tres planes completos', 'Ocho de ocho', 'Quince cierres', 'Plan tras plan', 'Cuarenta completos', 'Experiencia completa', 'Cien planes cerrados'], description: target => `Registra todas las series del plan en ${target} ${target === 1 ? 'sesión' : 'sesiones'}.` },

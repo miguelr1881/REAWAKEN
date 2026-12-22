@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es" data-build="2.9.21" data-boot="loading">
+<html lang="es" data-build="2.9.42" data-boot="loading">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -34,7 +34,7 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 <link rel="icon" type="image/png" href="icons/icon-192.png" />
 <link rel="preload" href="fonts/BarlowSemiCondensed-Bold.ttf" as="font" type="font/ttf" crossorigin />
-<link id="app-style" rel="stylesheet" href="css/styles.css?v=2.9.16" onerror="document.documentElement.dataset.styleError='true'" />
+<link id="app-style" rel="stylesheet" href="css/styles.css?v=2.9.42" onerror="document.documentElement.dataset.styleError='true'" />
 </head>
 <body>
 
@@ -78,13 +78,7 @@
       <h2 class="section-title" id="routine-heading">Tu rutina</h2>
       <div class="day-list" id="day-list"></div>
 
-      <h2 class="section-title">Tu plan, a tu ritmo</h2>
-      <div class="coach-note">
-        <p style="font-size:13.5px;line-height:1.55;color:var(--text-2)">
-          Conserva las indicaciones de tu coach y registra lo que realmente hiciste.<br />
-          <span style="color:var(--text-3)" id="coach-credit"></span>
-        </p>
-      </div>
+      <p class="coach-note" id="coach-credit"></p>
     </div>
   </section>
 
@@ -120,8 +114,8 @@
     <div class="page">
       <header class="section-masthead"><div><span class="eyebrow">REAWAKEN</span><h1 class="title-xl">Stats</h1></div><span class="section-index" aria-hidden="true">02</span></header>
       <div class="stats-muscle-tools" aria-label="Análisis muscular">
-        <button class="battery-entry" id="stats-battery"><span><span class="muscle-tool-icon" aria-hidden="true"><img src="icons/battery-charging.svg" width="22" height="22" alt=""></span><strong>Muscle Battery</strong><small>Carga reciente</small></span><span aria-hidden="true">›</span></button>
-        <button class="battery-entry muscle-work-entry" id="stats-muscle-work"><span><span class="muscle-tool-icon" aria-hidden="true"><img src="icons/chart-column.svg" width="22" height="22" alt=""></span><strong>Muscle Work</strong><small>Series por período</small></span><span aria-hidden="true">›</span></button>
+        <button class="battery-entry" id="stats-battery" title="Carga reciente"><span><span class="muscle-tool-icon" aria-hidden="true"><img src="icons/battery-charging.svg" width="22" height="22" alt=""></span><strong>Muscle Battery</strong></span><span aria-hidden="true">›</span></button>
+        <button class="battery-entry muscle-work-entry" id="stats-muscle-work" title="Series por período"><span><span class="muscle-tool-icon" aria-hidden="true"><img src="icons/chart-column.svg" width="22" height="22" alt=""></span><strong>Muscle Work</strong></span><span aria-hidden="true">›</span></button>
       </div>
       <div class="seg stats-tabs" role="tablist" aria-label="Estadísticas">
         <button id="stats-tab-strength" role="tab" data-stats="strength" aria-controls="stats-panel" aria-selected="true">Fuerza</button>
@@ -155,7 +149,8 @@
           <strong>Editor de rutina</strong>
           <small id="ed-sub">—</small>
         </div>
-        <button class="icon-btn ed-save clean" id="ed-save" aria-label="Guardar rutina">
+        <button class="icon-btn" id="ed-undo" title="Deshacer" aria-label="Deshacer" disabled></button>
+        <button class="icon-btn ed-save clean" id="ed-save" aria-label="Guardar rutina" title="Guardar rutina">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
         </button>
       </div>
@@ -164,6 +159,7 @@
     <div class="ed-routine-meta">
       <label class="ed-routine-name"><span>Nombre de la rutina</span><input id="ed-routine-name" maxlength="100" autocomplete="off" placeholder="Nueva rutina"></label>
       <label class="ed-activate-option"><input type="checkbox" id="ed-activate-routine">Usar como rutina activa</label>
+      <small id="ed-draft-status" role="status"></small>
     </div>
     <div class="ed-body" id="ed-body"></div>
     <label class="cycle-option"><input type="checkbox" id="ed-new-cycle">Iniciar nuevo ciclo con esta rutina</label>
@@ -189,10 +185,10 @@
           <button data-theme-opt="light">Claro</button>
         </div>
         <label class="list-row" for="multimedia-audio"><span class="lr-body"><strong>Sonido en modo silencio</strong><small id="audio-support"></small></span><input id="multimedia-audio" type="checkbox" role="switch" /></label>
-        <button class="list-row" id="btn-test-audio"><span class="lr-body"><strong>Probar sonido de ejercicios</strong><small>Volumen multimedia del dispositivo</small></span><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+        <button class="list-row" id="btn-test-audio"><span class="lr-body"><strong>Probar sonido</strong></span><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
       </div>
 
-      <h2 class="section-title">Entrenamiento</h2>
+      <h2 class="section-title" id="settings-training">Entrenamiento</h2>
       <div class="list-card">
         <button class="list-row" id="btn-training-preferences"><div class="lr-body"><strong>Preferencias de entrenamiento</strong><small id="training-preferences-summary">45 s por defecto</small></div><span aria-hidden="true">›</span></button>
         <button class="list-row" id="btn-edit-routine">
@@ -214,7 +210,7 @@
         <button class="list-row" id="btn-settings-inbody"><div class="lr-body"><strong>Registrar InBody</strong><small id="inbody-schedule">Cada día 1</small></div><span aria-hidden="true">+</span></button>
       </div>
 
-      <h2 class="section-title">Cuenta y respaldo</h2>
+      <h2 class="section-title" id="settings-account">Cuenta y respaldo</h2>
       <div id="sync-slot"></div>
 
       <div class="list-card">
@@ -255,7 +251,7 @@
         <button class="list-row" id="btn-functions"><span class="lr-body"><strong>Guía rápida</strong></span><span aria-hidden="true">›</span></button>
       </div>
 
-      <div class="app-build"><span id="app-version">REAWAKEN · 2.9.21</span><button id="btn-check-update" class="btn btn-ghost">Buscar actualización</button><small id="update-status" role="status"></small></div>
+          <div class="app-build"><span id="app-version">REAWAKEN · 2.9.42</span><button id="btn-check-update" class="btn btn-ghost">Buscar actualización</button><small id="update-status" role="status"></small></div>
     </div>
   </section>
 
@@ -348,6 +344,6 @@
     }, true);
   })();
 </script>
-<script id="app-script" type="module" src="js/app.js?v=2.9.16"></script>
+<script id="app-script" type="module" src="js/app.js?v=2.9.42"></script>
 </body>
 </html>

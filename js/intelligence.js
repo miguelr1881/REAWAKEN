@@ -2,6 +2,120 @@ import { exerciseGroups } from './exercise-info.js';
 import { sessionDuration, localDay } from './progress.js';
 
 export const normalizeExercise = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const exerciseNames = new Map();
+for (const [name, ...aliases] of [
+  ['Peso muerto rumano', 'Peso muerto romano', 'Romanian deadlift', 'Romanian deadlifts', 'RDL', 'RDL (Romanian Deadlift)'],
+  ['Sentadilla búlgara', 'Sentadillas búlgaras', 'Sentadilla búlgaras', 'Bulgarian split squat', 'Bulgarian split squats'],
+  ['Extensión de rodilla', 'Extensiones de rodilla', 'Leg extension', 'Leg extensions'],
+  ['Hip thrust', 'Hip trusth', 'Hip thrusts'],
+  ['Hip thrust unilateral', 'Hip trusth individual', 'Hip thrust individual', 'Single leg hip thrust', 'Single-leg hip thrust', 'Hip thrust unipodal', 'Single Leg Hip Thrust/ Hip Thrust Unipodal'],
+  ['Press de banca con mancuernas', 'DB bench press', 'Dumbbell bench press', 'DB press de banca', 'DB Bench Press/ DB Press de Banca', 'Press plano mancuernas', 'Press plano con mancuernas', 'Press plano con mancuerna', 'Press de pecho con mancuernas'],
+  ['Press de banca con barra', 'Barbell bench press', 'Press plano con barra'],
+  ['Press inclinado con barra', 'Press inclinado barra', 'Incline barbell bench press'],
+  ['Press militar con mancuernas', 'DB press militar', 'Dumbbell military press'],
+  ['Flexiones', 'Push ups', 'Push-ups', 'Push up', 'Push-up', 'Lagartijas'],
+  ['Flexiones cerradas', 'Push ups cerradas', 'Pushups cerradas', 'Close grip push-ups'],
+  ['Flexiones con rotación', 'Push up w/ rotation'],
+  ['Extensión de tríceps con cuerda', 'Rope tricep extensions', 'Rope triceps extensions', 'Pushdown con cuerda'],
+  ['Remo con barra', 'Barbell row'],
+  ['Remo abierto con mancuerna', 'DB wide row'],
+  ['Remo renegado', 'Renegade row', 'Plank row'],
+  ['Remo inclinado', 'Bent over row', 'Bent-over row'],
+  ['Remo horizontal con agarre neutro', 'Horizontal neutral grip row'],
+  ['Jalón con agarre neutro', 'Neutral grip pulldown', 'Jalón agarre neutro'],
+  ['Peso muerto', 'Deadlift', 'Deadlift/Peso muerto'],
+  ['Peso muerto con déficit', 'Deficit deadlift'],
+  ['Peso muerto con kettlebell', 'KB deadlift', 'Kettlebell deadlift'],
+  ['Peso muerto a una pierna', 'Peso muerto individual', 'Single leg deadlift'],
+  ['Peso muerto rumano a una pierna con landmine', 'Single leg landmine RDL'],
+  ['Bisagra de cadera con apoyo posterior', 'Kickstand hinge'],
+  ['Sentadilla trasera con barra', 'Back squat', 'Barbell back squat'],
+  ['Sentadilla al cajón', 'Box squat'],
+  ['Sentadilla frontal con kettlebell', 'KB front squat'],
+  ['Sentadilla goblet', 'Goblet squat'],
+  ['Sentadilla sin peso', 'Bodyweight squat', 'Body weight squat'],
+  ['Prensa', 'Leg press', 'Prensa de piernas', 'Prensa de pierna'],
+  ['Sentadilla hack', 'Hack squat'],
+  ['Step-up', 'Step up'],
+  ['Plancha', 'Plancha frontal', 'Plank hold', 'Plank'],
+  ['Hollow hold', 'Hollow body hold'],
+  ['Bicicleta de aire', 'Assault bike', 'Air bike'],
+  ['Burpee', 'Burpees'],
+  ['Crunch', 'Standard crunch'],
+  ['Abducción en máquina', 'Abductor en máquina', 'Abductores en máquina'],
+  ['Curl femoral en máquina', 'Machine leg curl'],
+  ['Aductores en máquina', 'Adductor maquina', 'Aductores maquina', 'Aducción en máquina', 'Aductor en máquina'],
+  ['Elevación de talones de pie', 'Standing calf raises', 'Elevación de pantorrilla de pie'],
+  ['Elevación de talones sentado', 'Seated calf raises', 'Elevación de pantorrilla sentado'],
+  ['Zancadas caminando', 'Walking lunges'],
+  ['Zancadas laterales', 'Lateral lunges'],
+  ['Zancada isométrica', 'Estocada isométrica', 'Isometric split squat', 'Isometric Split Squat/ Estocada Isométrica'],
+  ['Zancada inversa con barra', 'Reverse barbell lunge'],
+  ['Zancada con pie delantero elevado', 'Front foot elevated split squat'],
+  ['Plancha Copenhagen', 'Copenhagen side plank'],
+  ['Rotación con landmine', 'Landmine rotation'],
+  ['Rotación de tronco en polea', 'Cable trunk rotations', 'Rotaciones con polea'],
+  ['Plancha arriba y abajo', 'Plank up downs'],
+  ['Elevación de piernas', 'Leg raises'],
+  ['Elevación de rodillas colgado', 'Hanging knee tucks'],
+  ['Giros rusos con peso', 'Weighted Russian twists'],
+  ['Salto horizontal', 'Broad jumps', 'Broad jump'],
+  ['Saltos de tobillo', 'Pogo jumps', 'Pogos', 'Pogo hops'],
+  ['Salto vertical con contramovimiento', 'Countermovement jump', 'CMJ'],
+  ['Saltos laterales sobre línea', 'Lateral line hops'],
+  ['Salto de patinador', 'Skater jumps', 'Skater jump'],
+  ['Salto con rodillas al pecho', 'Tuck jumps', 'Tuck jump'],
+  ['Salto al cajón', 'Box jump'],
+  ['Zancadas con salto', 'Jump split squats'],
+  ['Movilidad de cadera 90/90', '90/90 hip mobility'],
+  ['Pancake asistido con banda', 'Band assisted pancake drill'],
+  ['Dorsiflexión de tobillo en plano inclinado', 'Ankle dorsiflexion on an incline'],
+  ['Peso muerto rumano a una pierna', 'Single-leg RDL', 'Single leg RDL', 'Single leg Romanian deadlift'],
+  ['Curl femoral sentado', 'Curl de piernas sentado', 'Seated leg curl', 'Seated leg curls'],
+  ['Curl femoral acostado', 'Curl de piernas acostado', 'Lying leg curl', 'Lying leg curls'],
+  ['Elevación lateral', 'Elevaciones laterales', 'Elevacion laterales', 'Lateral raise', 'Lateral raises', 'Elevación lateral hombros'],
+  ['Elevación frontal', 'Elevaciones frontales', 'Front raise', 'Front raises'],
+  ['Face pull', 'Face pulls'],
+  ['Fondos asistidos', 'Assisted dips'],
+  ['Dominadas asistidas', 'Assisted pull-ups', 'Assisted pull ups'],
+  ['Dominadas', 'Pull-ups', 'Pull ups', 'Pull-up', 'Pull up'],
+  ['Dominadas supinas', 'Chin-ups', 'Chin ups', 'Chin-up', 'Chin up']
+]) {
+  const group = { name, aliases: [name, ...aliases].map(normalizeExercise) };
+  for (const alias of group.aliases) exerciseNames.set(alias, group);
+}
+
+export function canonicalExerciseName(name) {
+  return exerciseNames.get(normalizeExercise(name))?.name || name;
+}
+
+export function exerciseNameKey(name) {
+  const key = normalizeExercise(name);
+  return exerciseNames.get(key)?.aliases[0] || key;
+}
+
+export function exerciseAliases(name) {
+  const key = normalizeExercise(name);
+  return exerciseNames.get(key)?.aliases || [key];
+}
+
+const checkEquipment = new Map([
+  ['dominadas', ['barra fija', 'peso corporal']],
+  ['plancha copenhagen', ['banco', 'peso corporal']],
+  ['caminadora', ['caminadora', 'cardio']],
+  ['escaleras', ['escaleras', 'cardio']]
+]);
+
+export function equipmentAliases(movement) {
+  const equipment = normalizeExercise(movement.equipment);
+  const aliases = movement.kind === 'check' && checkEquipment.get(exerciseNameKey(movement.name));
+  return aliases && aliases.includes(equipment) ? aliases : [equipment];
+}
+
+export function matchesExerciseName(name, query) {
+  const key = normalizeExercise(name);
+  return key.includes(query) || Boolean(exerciseNames.get(key)?.aliases.some(alias => alias.includes(query)));
+}
 const isRecorded = value => value === true || (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0);
 const median = values => { const sorted = [...values].sort((first, second) => first - second); const middle = Math.floor(sorted.length / 2); return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2; };
 
@@ -19,7 +133,7 @@ export function repTarget(movement) {
   return target?.max <= 30 ? target : null;
 }
 
-export function assisted(movement) { return /asistid/.test(normalizeExercise(movement.name)); }
+export function assisted(movement) { return /asistid|\bassisted\b/.test(exerciseNameKey(movement.name)); }
 
 export function machineAlternative(movement) {
   const name = normalizeExercise(movement.name);
@@ -56,7 +170,7 @@ export function equipmentChoice(session, movement) {
 }
 
 export function comparisonKey(movement, choice) {
-  return JSON.stringify([normalizeExercise(movement.name), movement.reps, normalizeExercise(movement.note), choice.variant, normalizeExercise(choice.label), choice.unit, assisted(movement)]);
+  return JSON.stringify([exerciseNameKey(movement.name), movement.reps, normalizeExercise(movement.note), choice.variant, normalizeExercise(choice.label), choice.unit, assisted(movement), equipmentAliases(movement)[0]]);
 }
 
 export function isComparableSetRecord(record) {
@@ -335,7 +449,7 @@ export function trainingInsights(sessions, dayFor, { includeRecent = false } = {
     const scope = sustained ? 'Primera serie del ejercicio: tres sesiones anteriores frente a tres recientes.'
       : stable ? 'Primera serie, seis fechas distintas. Una carga constante no indica estancamiento ni un aumento de fuerza.'
       : 'Comparación puntual de la primera serie, no una tendencia sostenida.';
-    insights.push({ id: key, title: latest.movement.name, text, detail: `${latest.label} · ${latest.unit} · ${effortDetail} ${scope} Observación, no prueba de causa ni medida de fuerza máxima.`, sample, effortKnown, kind: sustained ? 'trend' : stable ? 'stable' : 'recent', label: sustained ? 'Cambio sostenido' : stable ? 'Carga estable' : 'Comparación reciente', direction: difference > 0 ? 'up' : difference < 0 ? 'down' : 'stable' });
+    insights.push({ id: key, title: latest.movement.name, text, detail: `${latest.label} · ${effortDetail} ${scope} Observación, no prueba de causa ni medida de fuerza máxima.`, sample, effortKnown, kind: sustained ? 'trend' : stable ? 'stable' : 'recent', label: sustained ? 'Cambio sostenido' : stable ? 'Carga estable' : 'Comparación reciente', direction: difference > 0 ? 'up' : difference < 0 ? 'down' : 'stable' });
   }
   const used = new Set();
   return insights.sort((first, second) => second.sample.at(-1).session.startedAt - first.sample.at(-1).session.startedAt || Number(second.kind === 'trend') - Number(first.kind === 'trend')).filter(insight => {

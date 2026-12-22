@@ -1,11 +1,23 @@
+export const PLYOMETRICS = [
+  ['pogo', 'Saltos de tobillo', 'calves', '6', 'Haz rebotes bajos con ambos pies. Mantén el tronco estable y aterriza suavemente.'],
+  ['vertical', 'Salto vertical con contramovimiento', 'quads', '3', 'Flexiona ligeramente cadera y rodillas, salta bajo y estabiliza la caída antes de repetir.'],
+  ['lateral', 'Saltos laterales sobre línea', 'calves', '6 en total', 'Cruza una línea con los dos pies juntos. Haz saltos cortos y controla cada apoyo.'],
+  ['box', 'Salto al cajón', 'quads', '3', 'Usa un cajón bajo y estable. Aterriza con ambos pies completos y baja caminando.', 'Cajón'],
+  ['broad', 'Salto horizontal', 'quads', '3', 'Despega con los dos pies y estabiliza la caída antes de volver a la posición inicial.'],
+  ['skater', 'Salto de patinador', 'glutes', '3 por lado', 'Salta lateralmente hacia el otro pie. Mantén el equilibrio antes de cambiar de lado.'],
+  ['split', 'Zancadas con salto', 'quads', '3 por lado', 'Alterna las piernas en el aire y aterriza en una zancada estable con las rodillas alineadas con los pies.']
+].map(([key, name, muscleGroup, reps, cue, equipment = 'Peso corporal']) => ({
+  id: `catalog-power-${key}`, name, muscleGroup, reps, cue, equipment, kind: 'check', category: 'power', tags: ['Pliometría']
+}));
+
 export const EXERCISE_CATALOG = [
+  ...PLYOMETRICS,
   { id: 'catalog-cardio-caminadora', name: 'Caminadora', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
   { id: 'catalog-cardio-bicicleta-estatica', name: 'Bicicleta estatica', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
   { id: 'catalog-cardio-bicicleta-aire', name: 'Bicicleta de aire', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
   { id: 'catalog-cardio-eliptica', name: 'Eliptica', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
   { id: 'catalog-cardio-escaleras', name: 'Escaleras', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
   { id: 'catalog-cardio-remo', name: 'Remo ergometro', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
-  { id: 'catalog-cardio-assault-bike', name: 'Assault bike', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
   { id: 'catalog-cardio-sprints', name: 'Sprints', muscleGroup: 'cardio', kind: 'check', equipment: 'Cardio' },
 
   { id: 'catalog-full-burpee', name: 'Burpee', muscleGroup: 'full', kind: 'check', equipment: 'Peso corporal' },
@@ -32,7 +44,7 @@ export const EXERCISE_CATALOG = [
 
   { id: 'catalog-back-pull-up', name: 'Dominadas', muscleGroup: 'back', kind: 'check', equipment: 'Peso corporal' },
   { id: 'catalog-back-assisted-pull-up', name: 'Dominadas asistidas', muscleGroup: 'back', kind: 'weight', equipment: 'Maquina' },
-  { id: 'catalog-back-lat-pulldown', name: 'Jalon al pecho', muscleGroup: 'back', kind: 'weight', equipment: 'Polea' },
+  { id: 'catalog-back-lat-pulldown', name: 'Jalón al pecho', muscleGroup: 'back', kind: 'weight', equipment: 'Polea' },
   { id: 'catalog-back-neutral-pulldown', name: 'Jalon agarre neutro', muscleGroup: 'back', kind: 'weight', equipment: 'Polea' },
   { id: 'catalog-back-barbell-row', name: 'Remo con barra', muscleGroup: 'back', kind: 'weight', equipment: 'Barra' },
   { id: 'catalog-back-t-bar-row', name: 'Remo en T', muscleGroup: 'back', kind: 'weight', equipment: 'Maquina' },

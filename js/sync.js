@@ -10,7 +10,11 @@
  */
 
 import { db } from './db.js';
-import { normalizeProfile } from './profile.js';
+import { normalizeProfile, validatePersonalProfile } from './profile.js';
+import { validateTrainingPreferences } from './training-preferences.js';
+import { repertoireLists } from './routine-generator.js';
+import { validateExerciseRatings } from './exercise-ratings.js';
+import { prepareBackup } from './backup.js';
 
 const state = {
   url: null,
@@ -142,6 +146,9 @@ async function rest(table, { method = 'GET', query = '', body, prefer } = {}) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
+    if (table === 'account_data' && ['PGRST205', '42P01'].includes(err.code)) {
+      throw new Error('Respaldo incompleto: falta activar las fichas y los ajustes en Supabase');
+    }
     if (table === 'routines' && /profile/i.test(err.message || '') && ['PGRST204', '42703'].includes(err.code)) {
       throw new Error('Tu perfil está guardado en este dispositivo. Falta añadir routines.profile en Supabase para sincronizar. Consulta SUPABASE-PERFIL.md.');
     }
@@ -267,6 +274,163 @@ async function ensureSyncOwner(uid) {
   }
 }
 
+function accountKey(value) {
+  return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+}
+
+function accountData(value) {
+  if (value?.version !== 1 || !Array.isArray(value.exercises) ||
+      Object.keys(value).some(key => !['version', 'exercises', 'trainingPreferences', 'personalProfile', 'theme', 'multimediaAudio'].includes(key)) ||
+      (value.multimediaAudio !== undefined && typeof value.multimediaAudio !== 'boolean') ||
+      (value.theme !== undefined && !['light', 'dark', 'auto'].includes(value.theme))) {
+    throw new Error('Formato de respaldo de cuenta no compatible.');
+  }
+  const exercises = value.exercises.length ? prepareBackup({ app: 'gymtrack', sessions: [], exercises: value.exercises }).exercises : [];
+  exercises.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  return { version: 1, exercises, theme: value.theme, multimediaAudio: value.multimediaAudio,
+    trainingPreferences: value.trainingPreferences === undefined ? undefined : validateTrainingPreferences(value.trainingPreferences),
+    personalProfile: value.personalProfile === undefined ? undefined : validatePersonalProfile(value.personalProfile) };
+}
+
+async function syncAccountData(uid) {
+  const [exercises, trainingPreferences, personalProfile, theme, multimediaAudio, previous] = await Promise.all([
+    db.allExercises(), ...['trainingPreferences', 'personalProfile', 'theme', 'multimediaAudio', 'accountDataSync'].map(key => db.getMeta(key))
+  ]);
+  const checkOwner = async () => {
+    if (state.session?.user?.id !== uid || await db.getMeta(SYNC_OWNER_META) !== uid || (previous && previous.owner !== uid)) {
+      throw new Error('Verifica la cuenta antes de respaldar tus datos.');
+    }
+  };
+  await checkOwner();
+  const local = accountData({ version: 1, exercises, trainingPreferences, personalProfile, theme, multimediaAudio });
+  const table = 'account_data';
+  const query = `?user_id=eq.${encodeURIComponent(uid)}&select=revision,payload`;
+  const rows = await rest(table, { query });
+  if (!Array.isArray(rows) || rows.length > 1 || (rows.length && !rows[0]?.revision) || (!rows.length && previous)) {
+    throw new Error('No se pudo verificar el respaldo de cuenta.');
+  }
+  const [remote] = rows;
+  const cloud = remote ? accountData(remote.payload) : { version: 1, exercises: [] };
+  const base = previous?.payload;
+  const conflict = 'Hay cambios incompatibles en fichas o ajustes. No se sobrescribieron.';
+  function choose(mine, theirs, old) {
+    if (mine === undefined || accountKey(mine) === accountKey(old)) return theirs ?? mine;
+    if (theirs === undefined || accountKey(theirs) === accountKey(old) || accountKey(theirs) === accountKey(mine)) return mine;
+    throw new Error(conflict);
+  }
+  const index = records => new Map(records?.map(record => [record.id, record]));
+  const merged = index(cloud.exercises), origin = index(base?.exercises);
+  for (const record of local.exercises) merged.set(record.id, choose(record, merged.get(record.id), origin.get(record.id)));
+  const payload = { version: 1, exercises: [...merged.keys()].sort().map(id => merged.get(id)),
+    personalProfile: choose(local.personalProfile, cloud.personalProfile, base?.personalProfile),
+    multimediaAudio: choose(multimediaAudio, cloud.multimediaAudio, base?.multimediaAudio),
+    theme: choose(theme, cloud.theme, base?.theme) };
+  if (local.trainingPreferences || cloud.trainingPreferences) {
+    payload.trainingPreferences = { ...cloud.trainingPreferences };
+    for (const [key, value] of Object.entries(local.trainingPreferences || {})) {
+      payload.trainingPreferences[key] = choose(value, cloud.trainingPreferences?.[key], base?.trainingPreferences?.[key]);
+    }
+  }
+  const pushed = accountKey(payload) !== accountKey(cloud);
+  const pulled = accountKey(payload) !== accountKey(local);
+  let revision = remote?.revision;
+  if (pushed) {
+    await checkOwner();
+    revision = crypto.randomUUID();
+    const result = await rest(table, { method: remote ? 'PATCH' : 'POST',
+      query: remote ? `${query}&revision=eq.${encodeURIComponent(remote.revision)}` : '?select=revision',
+      body: { user_id: uid, revision, payload }, prefer: 'return=representation' });
+    if (result?.[0]?.revision !== revision) throw new Error(conflict);
+  }
+  if (revision && (revision !== previous?.revision || pulled)) {
+    await checkOwner();
+    await db.applyAccountData({ exercises, trainingPreferences, personalProfile, theme, multimediaAudio }, payload, uid, revision, previous?.revision);
+  }
+  return { pulled: Number(pulled), pushed: Number(pushed) };
+}
+
+let ratingQueue = Promise.resolve();
+
+export function syncRatings() {
+  const uid = state.session?.user?.id;
+  const task = ratingQueue.then(async () => {
+    if (!uid || uid !== state.session?.user?.id || !navigator.onLine) return null;
+    const [owner, saved, previous] = await Promise.all([db.getMeta(SYNC_OWNER_META), db.getMeta('exerciseRatings'), db.getMeta('ratingsSync')]);
+    if (owner !== uid || (previous && previous.owner !== uid)) throw new Error('Verifica la cuenta antes de sincronizar las valoraciones.');
+    const local = validateExerciseRatings(saved);
+    const base = validateExerciseRatings(previous?.ratings);
+    const query = `?user_id=eq.${encodeURIComponent(uid)}&select=revision,payload`;
+    const table = 'exercise_ratings';
+    const rows = await rest(table, { query });
+    if (!Array.isArray(rows) || rows.length > 1 || (rows.length && (!rows[0]?.revision || !rows[0]?.payload)) || (!rows.length && previous)) {
+      throw new Error('No se pudieron verificar las valoraciones de la nube.');
+    }
+    const remote = rows[0];
+    const cloud = validateExerciseRatings(remote?.payload);
+    const merged = { ...cloud };
+    const conflict = 'Hay valoraciones distintas en otro dispositivo. No se sobrescribieron.';
+    for (const key of new Set([...Object.keys(base), ...Object.keys(local)])) {
+      if (local[key] === base[key]) continue;
+      if (cloud[key] !== base[key] && cloud[key] !== local[key]) throw new Error(conflict);
+      if (local[key] === undefined) delete merged[key];
+      else merged[key] = local[key];
+    }
+    let revision = remote?.revision;
+    if (JSON.stringify(merged) !== JSON.stringify(cloud)) {
+      if (uid !== state.session?.user?.id || await db.getMeta(SYNC_OWNER_META) !== uid) throw new Error(conflict);
+      revision = crypto.randomUUID();
+      const result = await rest(table, { method: remote ? 'PATCH' : 'POST',
+        query: remote ? `${query}&revision=eq.${encodeURIComponent(remote.revision)}` : '?select=revision',
+        body: { user_id: uid, revision, payload: merged }, prefer: 'return=representation' });
+      if (result?.[0]?.revision !== revision) throw new Error(conflict);
+    }
+    if (uid !== state.session?.user?.id) throw new Error(conflict);
+    if (!revision || (previous?.revision === revision && JSON.stringify(local) === JSON.stringify(merged))) return local;
+    return db.replaceRatings(local, merged, { owner: uid, revision, previous: previous?.revision });
+  });
+  ratingQueue = task.catch(() => null);
+  return task;
+}
+
+export async function syncRepertoire({ automatic = false } = {}) {
+  const uid = state.session?.user?.id;
+  if (!uid) throw new Error('Conecta tu cuenta de Supabase en Ajustes.');
+  if (!navigator.onLine) throw new Error('Sin conexión. Las listas siguen en este dispositivo.');
+  const owner = await db.getMeta(SYNC_OWNER_META);
+  const local = await db.getMeta('repertoireLists');
+  if ((owner && owner !== uid) || (local?.owner && local.owner !== uid)) throw new Error('Estas listas pertenecen a otra cuenta.');
+  if (automatic && local && (!local.revision || !local.owner || (local.dirty && !local.renameOnly))) return null;
+  const table = 'exercise_repertoires';
+  const query = `?user_id=eq.${encodeURIComponent(uid)}&select=revision,payload`;
+  const rows = await rest(table, { query });
+  if (!Array.isArray(rows)) throw new Error('No se pudo consultar el repertorio.');
+  let [remote] = rows;
+  if (!remote && !local) return [];
+  if (remote) repertoireLists(remote.payload);
+  if (remote && !local?.dirty && local?.revision === remote.revision) return repertoireLists(local);
+  const conflict = 'Las listas cambiaron en otro dispositivo. Se conservaron ambas versiones sin sobrescribirlas.';
+  if (local && (local.dirty || !local.revision)) {
+    const payload = { version: 1, lists: local.lists.map(({ id, name, items }) => ({ id, name, items })) };
+    repertoireLists(payload);
+    const remoteLists = remote?.payload.lists.map(({ id, name, items }) => ({ id, name, items }));
+    if (JSON.stringify(remoteLists) !== JSON.stringify(payload.lists)) {
+      if ((remote?.revision || null) !== (local.revision || null)) throw new Error(conflict);
+      const revision = crypto.randomUUID();
+      const result = await rest(table, { method: remote ? 'PATCH' : 'POST',
+        query: remote ? `${query}&revision=eq.${encodeURIComponent(remote.revision)}` : '?select=revision,payload',
+        body: { user_id: uid, payload, revision }, prefer: 'return=representation' });
+      if (result?.[0]?.revision !== revision) throw new Error(conflict);
+      remote = result[0];
+    }
+  }
+  if (!remote) throw new Error(conflict);
+  const lists = repertoireLists(remote.payload);
+  if (state.session?.user?.id !== uid || JSON.stringify(await db.getMeta('repertoireLists')) !== JSON.stringify(local)) throw new Error(conflict);
+  await db.setMeta('repertoireLists', { version: 1, lists: remote.payload.lists, owner: uid, revision: remote.revision });
+  return lists;
+}
+
 async function performSync() {
   if (!status().configured) throw new Error('Configura Supabase primero');
   if (!status().signedIn) throw new Error('Inicia sesión primero');
@@ -284,15 +448,39 @@ async function performSync() {
     result.pulled += r.pulled;
     result.pushed += r.pushed;
   }
-  await db.setMeta('lastSync', Date.now());
+  const ratings = await syncRatings();
+  const lists = await syncRepertoire({ automatic: true });
+  const account = await syncAccountData(uid);
+  result.pulled += account.pulled;
+  result.pushed += account.pushed;
+  if (!ratings || !lists || state.session?.user?.id !== uid) {
+    throw new Error('Respaldo pendiente. Revisa las valoraciones y las listas privadas.');
+  }
+  const completed = Date.now();
+  await db.setMeta('lastSync', completed);
+  await db.setMeta('lastAccountBackup', completed);
   emit();
   return result;
 }
 
+let repeatSync = false;
 export function syncAll() {
-  if (pendingSync) return pendingSync;
+  if (pendingSync) {
+    repeatSync = true;
+    return pendingSync;
+  }
   lastError = null;
-  pendingSync = performSync().catch(error => {
+  const owner = state.session?.user?.id;
+  pendingSync = (async () => {
+    const total = { pulled: 0, pushed: 0 };
+    do {
+      repeatSync = false;
+      const result = await performSync();
+      total.pulled += result.pulled;
+      total.pushed += result.pushed;
+    } while (repeatSync && owner === state.session?.user?.id);
+    return total;
+  })().catch(error => {
     lastError = error.message;
     throw error;
   }).finally(() => {

@@ -1,6 +1,7 @@
 import { repPrescription, repTarget, equipmentChoice, setRecord, nextSetAdvice, normalizeExercise, periodBounds, periodSummary, recoveryEstimate, trainingInsights, repChanges, weeklyRepAdvice } from './intelligence.js';
 import { MUSCLE_GROUPS, muscleAtlas, dayFocus } from './exercise-info.js';
 import { enterView } from './motion.js';
+import { movementHistoryRows } from './session-history.js';
 
 export function createTrainingUI({ state, dayFor, esc, openSheet, closeSheet, saveSession, redraw, showSession, onRecordChange, onSaveError = () => {} }) {
   const select = selector => document.querySelector(selector);
@@ -16,7 +17,7 @@ export function createTrainingUI({ state, dayFor, esc, openSheet, closeSheet, sa
     data.choices ||= {};
     return data;
   };
-  const recordText = record => `${Number.isInteger(record.reps) ? `${record.reps} reps${record.repsSource === 'plan' ? ' del plan' : ''}` : 'Peso registrado'}${Number.isInteger(record.rir) ? ` · ${record.rir === 3 ? '3+' : record.rir} en reserva` : ''}${record.discomfort ? ' · Molestia' : ''} · ${record.label} (${record.unit})`;
+  const recordText = record => `${Number.isInteger(record.reps) ? `${record.reps} reps${record.repsSource === 'plan' ? ' del plan' : ''}` : 'Peso registrado'}${Number.isInteger(record.rir) ? ` · ${record.rir === 3 ? '3+' : record.rir} en reserva` : ''}${record.discomfort ? ' · Molestia' : ''} · ${record.label}`;
 
   function repChangesHtml(sessions) {
     const changes = repChanges(sessions, dayFor);
@@ -27,10 +28,10 @@ export function createTrainingUI({ state, dayFor, esc, openSheet, closeSheet, sa
   function seedChoices(session, day) {
     for (const block of day.blocks) for (const movement of block.movements) {
       if (movement.kind !== 'weight' || session.entries?._training?.choices?.[movement.id]) continue;
-      const history = state.sessions.filter(item => item.id !== session.id && item.startedAt < session.startedAt).sort((first, second) => second.startedAt - first.startedAt);
-      for (const item of history) {
-        const previous = dayFor(item)?.blocks.flatMap(entry => entry.movements).find(entry => normalizeExercise(entry.name) === normalizeExercise(movement.name));
-        const choice = previous && item.entries?._training?.choices?.[previous.id];
+      const history = movementHistoryRows(movement, state.sessions, session.startedAt - 1, dayFor);
+      for (const { session: item, movement: previous } of history) {
+        if (normalizeExercise(previous.note) !== normalizeExercise(movement.note)) continue;
+        const choice = item.entries?._training?.choices?.[previous.id];
         if (choice?.variant === 'original') { tracking(session).choices[movement.id] = { ...choice }; break; }
       }
     }
