@@ -18,7 +18,7 @@ import { sessionPersonalRecords } from './personal-records.js';
 import { generateRoutine, conditioningChoices, repertoireLists, routineBalance } from './routine-generator.js?v=2.9.33';
 import { exerciseRatingKey, exerciseRating, ratingEntries, pendingRatings, resetSourceRatings, validateExerciseRatings } from './exercise-ratings.js?v=2.9.33';
 
-const APP_VERSION = '2.9.47';
+const APP_VERSION = '2.9.48';
 const jumpsByName = new Map(PLYOMETRICS.map(item => [movementNameKey(item.name), item]));
 
 /* ============================== Estado ============================== */

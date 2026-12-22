@@ -802,8 +802,9 @@ body:has(#sheet-backdrop.show) .app-update { visibility: hidden; }
 @keyframes app-update-in { from { opacity: 0; transform: translateY(24px) scale(.96); } to { opacity: 1; transform: none; } }
 
 .tabbar {
-  --nav-duration: 290ms;
-  --nav-ease: cubic-bezier(.22, .72, .26, 1);
+  --nav-slide: 250ms;
+  --nav-duration: var(--nav-slide);
+  --nav-ease: cubic-bezier(.24, .44, .46, 1);
   --nav-index: 0;
   --nav-surface: var(--glass-bg);
   position: fixed;
@@ -835,7 +836,7 @@ body:has(#sheet-backdrop.show) .app-update { visibility: hidden; }
   background: var(--nav-active-fill);
   box-shadow: inset 0 1px 1px var(--glass-highlight), 0 3px 10px -5px var(--shadow);
   transform: translateX(calc(var(--nav-index) * (100% + 4px)));
-  transition: transform var(--nav-duration) var(--nav-ease);
+  transition: transform var(--nav-slide) var(--nav-ease);
   pointer-events: none;
 }
 .tab {

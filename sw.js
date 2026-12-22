@@ -1,4 +1,4 @@
-const CACHE = 'reawaken-v99';
+const CACHE = 'reawaken-v100';
 const ASSETS = [
   './',
   './index.html',
