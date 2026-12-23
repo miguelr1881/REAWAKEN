@@ -19,7 +19,7 @@ import { sessionPersonalRecords } from './personal-records.js';
 import { generateRoutine, conditioningChoices, repertoireLists, routineBalance } from './routine-generator.js?v=2.9.33';
 import { exerciseRatingKey, exerciseRating, ratingEntries, pendingRatings, resetSourceRatings, validateExerciseRatings } from './exercise-ratings.js?v=2.9.33';
 
-const APP_VERSION = '2.9.52';
+const APP_VERSION = '2.9.53';
 const jumpsByName = new Map(PLYOMETRICS.map(item => [movementNameKey(item.name), item]));
 
 /* ============================== Estado ============================== */
@@ -840,7 +840,7 @@ function attendanceSessions(finished) {
   });
 }
 
-function renderHome() {
+function renderHome({ preserveQuick = false } = {}) {
   $('#today-date').textContent = fmtDate(Date.now());
 
   const h = new Date().getHours();
@@ -892,18 +892,25 @@ function renderHome() {
   const nextDayId = suggestNextDay(finished);
   const next = dayById(nextDayId);
   const focus = next ? dayFocus(next) : [];
-  $('#next-slot').innerHTML = !state.session && next ? `
+  const exerciseCount = next?.blocks.reduce((count, block) => count + block.movements.length, 0);
+  const setCount = next && totalSets(next);
+  const nextSlot = $('#next-slot');
+  const keepQuick = preserveQuick && !state.session && nextSlot.querySelector('.cardio-quick');
+  if (keepQuick) nextSlot.querySelector(':scope > section')?.remove();
+  else nextSlot.replaceChildren();
+  const nextCard = !state.session && next ? `
     <section class="next-workout">
       <div class="next-kicker">Siguiente sesión · ${esc(next.label)}</div>
       <div class="next-main"><div class="next-copy"><h2>${esc(next.title)}</h2>
       ${next.subtitle || !focus.length ? `<p>${esc(next.subtitle || dayMuscleLabel(next))}</p>` : ''}
-      <div class="next-numbers"><strong>${next.blocks.reduce((count, block) => count + block.movements.length, 0)}<small>ejercicios</small></strong><strong>${totalSets(next)}<small>series</small></strong></div></div>
+      <div class="next-numbers"><strong>${exerciseCount}<small>${exerciseCount === 1 ? 'ejercicio' : 'ejercicios'}</small></strong><strong>${setCount}<small>${setCount === 1 ? 'serie' : 'series'}</small></strong></div></div>
       <div class="next-anatomy" aria-label="Enfoque muscular orientativo">${muscleAtlas(focus)}</div></div>
       ${focus.length ? `<div class="next-focus">${focus.slice(0, 3).map(group => `<span>${MUSCLE_GROUPS[group]}</span>`).join('')}</div>` : ''}
       <button class="btn btn-primary" id="btn-start-next"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Empezar entrenamiento</button>
     </section>` : !state.session && !next ? (state.routineConflict ? `<section class="next-workout"><h2>Elige tu rutina activa</h2><p>Hay más de un plan activo. Tu historial se conserva.</p><button class="btn btn-primary" id="home-setup">Elegir rutina</button></section>` : `<section class="home-plan"><h2>Tu rutina</h2><button class="text-action" id="home-setup">Perfil y ajustes</button><button class="btn btn-primary" id="home-import">Importar PDF o texto</button><button class="btn btn-ghost" id="home-explore">Explorar</button></section>`) : '';
+  nextSlot.insertAdjacentHTML('afterbegin', nextCard);
   if ($('#btn-start-next')) $('#btn-start-next').onclick = () => startOrOpen(nextDayId);
-  if (!state.session) { renderSoloCardio(); renderQuickDay(); }
+  if (!state.session && !keepQuick) { renderSoloCardio(); renderQuickDay(); }
   if ($('#home-import')) $('#home-import').onclick = openImportRoutine;
   if ($('#home-explore')) $('#home-explore').onclick = () => openRoutineCatalog('explore');
   $('#routine-heading').hidden = !state.routine.length;
@@ -4687,7 +4694,7 @@ async function backupAndRefresh() {
   const result = await sync.syncQuietly();
   if (!result || state.session || state.draft || state.startingSession) return;
   await reloadSyncedData();
-  renderHome();
+  renderHome({ preserveQuick: true });
   if (state.view === 'settings') await renderSettings();
   if (state.view === 'history') renderHistory();
   if (state.view === 'body') renderBody();
