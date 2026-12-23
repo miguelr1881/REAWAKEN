@@ -1,4 +1,4 @@
-const CACHE = 'reawaken-v101';
+const CACHE = 'reawaken-v104';
 const ASSETS = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const ASSETS = [
   './js/exercise-info.js',
   './js/vendor/anatomy/body-3.2.0.js',
   './js/exercise-catalog.js',
+  './js/home-workout.js',
   './js/exercise-ratings.js',
   './js/db.js',
   './js/backup.js',

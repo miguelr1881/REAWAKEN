@@ -5,6 +5,7 @@ import { INBODY_FIELDS, parseInBody, formatValue, consistency, fieldMeta } from 
 import { parseRoutineText, sanitizeRoutine, DAY_ACCENTS } from './routine-parser.js';
 import { extractRoutinePdf } from './routine-pdf.js';
 import { EXERCISE_CATALOG, PLYOMETRICS } from './exercise-catalog.js';
+import { homeModes, homePlan } from './home-workout.js';
 import * as sync from './sync.js?v=2.9.46';
 import { MUSCLE_GROUPS, exerciseFocus, exerciseGroups, imageSearchUrl, muscleAtlas, dayFocus } from './exercise-info.js';
 import { EMPTY_PROFILE, normalizeProfile, validProfileDate, monthlyInBody, validatePersonalProfile } from './profile.js';
@@ -18,7 +19,7 @@ import { sessionPersonalRecords } from './personal-records.js';
 import { generateRoutine, conditioningChoices, repertoireLists, routineBalance } from './routine-generator.js?v=2.9.33';
 import { exerciseRatingKey, exerciseRating, ratingEntries, pendingRatings, resetSourceRatings, validateExerciseRatings } from './exercise-ratings.js?v=2.9.33';
 
-const APP_VERSION = '2.9.49';
+const APP_VERSION = '2.9.52';
 const jumpsByName = new Map(PLYOMETRICS.map(item => [movementNameKey(item.name), item]));
 
 /* ============================== Estado ============================== */
@@ -598,12 +599,26 @@ function guidedBlocks(plan, id) {
 }
 
 function renderQuickDay() {
-  const modes = { upper: 'Tren superior', lower: 'Tren inferior', full: 'Cuerpo completo', mobility: 'Movilidad' };
+  let count = 4;
+  try {
+    const saved = Number(localStorage.getItem('reawaken:quick-count'));
+    if (Number.isInteger(saved) && saved >= 1 && saved <= 12) count = saved;
+  } catch {}
+  const modes = { upper: 'Tren superior', lower: 'Tren inferior', full: 'Cuerpo completo', mobility: 'Movilidad', home: 'En casa' };
   const mobility = guidedPlans.filter(plan => plan.quick);
   $('#next-slot').insertAdjacentHTML('beforeend', `<div class="cardio-quick quick-day">
     <button type="button" id="btn-quick-day" aria-expanded="false" aria-controls="quick-plan"><span class="cardio-pulse"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h8l-1 8 11-13h-9z"/></svg></span>Solo hoy<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div id="quick-plan" hidden>
+      <div class="quick-count"><span>Ejercicios</span><div role="group" aria-label="Cantidad de ejercicios">
+        <button type="button" data-step="-1" aria-label="Quitar un ejercicio"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+        <output id="quick-count" aria-label="Ejercicios">${count}</output>
+        <button type="button" data-step="1" aria-label="Añadir un ejercicio"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+      </div></div>
       <div class="quick-modes">${Object.entries(modes).map(([key, label]) => `<button type="button" data-quick-mode="${key}" aria-pressed="false">${label}</button>`).join('')}</div>
+      <div id="quick-home" hidden>
+        <select id="home-focus" aria-label="Enfoque en casa">${Object.entries(homeModes).map(([key, [label]]) => `<option value="${key}">${label}</option>`).join('')}</select>
+        <small id="home-care"></small>
+      </div>
       <div id="quick-preview" aria-live="polite"></div>
       <div id="quick-actions" hidden><button class="btn btn-ghost" id="quick-again">Otra opción</button><button class="btn btn-primary" id="quick-start">Empezar</button></div>
     </div></div>`);
@@ -622,20 +637,68 @@ function renderQuickDay() {
     if (event.key === 'Escape' && !panel.hidden) { toggle.click(); toggle.focus(); }
   };
   let day, mode, variation = 0;
-  function preview(focus) {
-    variation = mode === focus ? variation + 1 : 0;
+  const steps = $$('.quick-count [data-step]');
+  function updateCount() {
+    $('#quick-count').value = String(count);
+    for (const button of steps) button.disabled = Number(button.dataset.step) < 0 ? count === 1 : count === 12;
+  }
+  updateCount();
+  for (const button of steps) button.onclick = () => {
+    count += Number(button.dataset.step);
+    updateCount();
+    try { localStorage.setItem('reawaken:quick-count', String(count)); } catch {}
+    if (mode) preview(mode, false, true);
+  };
+  const homeFocus = $('#home-focus');
+  homeFocus.onchange = () => preview('home', true);
+  function preview(focus, reset = false, resizing = false) {
+    if (!resizing) variation = mode === focus && !reset ? variation + 1 : 0;
+    const home = focus === 'home';
+    if (home && mode !== 'home') homeFocus.value = 'gentle';
+    $('#quick-home').hidden = !home;
+    if (home) {
+      $('#home-care').textContent = homeFocus.value === 'jumps'
+        ? 'Solo si tu fisio autorizó el impacto. Calienta antes y evita saltos con dolor, hinchazón o inestabilidad.'
+        : 'Muévete a tu ritmo. Si duele o la rodilla falla, detente.';
+    }
     mode = focus;
     const id = `quick-${uid()}`;
-    const sequence = focus === 'mobility' ? mobility[variation % mobility.length] : null;
+    let sequence = home ? homePlan(homeFocus.value, variation, count) : null;
+    if (focus === 'mobility') {
+      const plans = Array.from({ length: Math.ceil(count / 4) }, (_, index) => mobility[(variation + index) % mobility.length]);
+      sequence = plans.length === 1 ? { ...plans[0], moves: plans[0].moves.slice(0, count) } : {
+        title: 'Movilidad combinada', equipment: [...new Set(plans.flatMap(plan => plan.equipment.split(' y ')).map(item => item.toLowerCase()))].join(', '),
+        moves: plans.flatMap(plan => plan.moves).slice(0, count)
+      };
+    }
+    const previousNames = resizing && day ? day.blocks.slice(0, count).map(block => block.movements[0].name) : [];
+    if (home && previousNames.length) {
+      const used = new Set();
+      sequence.moves = sequence.moves.map((move, index) => {
+        const pool = sequence.choices[index];
+        const selected = pool.find(([name]) => name === previousNames[index]) || move;
+        const next = used.has(selected[0]) ? pool.find(([name]) => !used.has(name)) : selected;
+        used.add(next[0]);
+        return next;
+      });
+    }
     const actions = $('#quick-actions');
     for (const button of $$('[data-quick-mode]')) button.setAttribute('aria-pressed', String(button.dataset.quickMode === focus));
     try {
-      const options = { source: 'catalog', days: 1, mode: 'count', exerciseCount: 4, cardioCount: 0,
+      const options = { source: 'catalog', days: 1, mode: 'count', exerciseCount: Math.max(count, focus === 'full' ? 3 : 2), cardioCount: 0,
+        replacements: [previousNames],
         goal: 'consistency', focus, experience: 'returning', restSeconds: state.restSeconds, preferFavorites: true, variation, idPrefix: id };
       const sources = { catalog: EXERCISE_CATALOG, routines: [], exercises: [], ratings: { ...state.exerciseRatings } };
-      const blocks = sequence ? guidedBlocks(sequence, id) : generateRoutine(options, sources).days[0].blocks;
-      const choices = blocks.map(({ movements: [movement] }) => {
+      const blocks = sequence ? guidedBlocks(sequence, id) : generateRoutine(options, sources).days[0].blocks.slice(0, count);
+      const choices = blocks.map(({ movements: [movement] }, slot) => {
+        if (home) return sequence.choices[slot].map(([name]) => name);
         const alternate = mobilityAlternatives.get(movement.name);
+        if (sequence && alternate && alternate[0] === previousNames[slot]) {
+          const original = movement.name;
+          const [name, muscleGroup, reps, note] = alternate;
+          Object.assign(movement, { name, muscleGroup, reps, note });
+          return [original, name];
+        }
         const names = sequence ? (alternate ? [alternate[0]] : []) : movement.selection.alternatives;
         delete movement.selection;
         return [movement.name, ...names];
@@ -643,19 +706,24 @@ function renderQuickDay() {
       const subtitle = sequence ? `${sequence.football ? 'Fútbol' : sequence.title} · ${sequence.equipment}` : '';
       day = { id, quickDay: true, label: 'Solo hoy', title: modes[focus], subtitle, blocks };
       const preview = $('#quick-preview');
-      preview.innerHTML = `<small>${sequence ? `${esc(sequence.title)} · ${esc(sequence.equipment)}` : `${blocks.length} ejercicios · ${blocks.reduce((count, block) => count + block.sets, 0)} series`}</small>`;
+      const total = plural(blocks.length, 'ejercicio', 'ejercicios');
+      preview.innerHTML = `<small>${home ? `${total} · Sin equipo` : sequence ? `${esc(sequence.title)} · ${esc(sequence.equipment)}` : `${total} · ${blocks.reduce((sum, block) => sum + block.sets, 0)} series`}</small>`;
       function renderMove(slot) {
         const movement = blocks[slot].movements[0];
         const names = choices[slot].filter(name => !blocks.some((block, index) => index !== slot && block.movements[0].name === name));
         const row = preview.children[slot + 1] || preview.appendChild(document.createElement('div'));
-        row.innerHTML = `<span>${esc(movement.name)}<small>${sequence ? esc(movement.reps) : `${blocks[slot].sets} × ${esc(movement.reps)} reps`}</small></span>${exerciseSearchLink(movement.name)}
+        const dose = home && /^\d+$/.test(movement.reps) ? `${movement.reps} reps` : movement.reps;
+        row.innerHTML = `<span>${esc(movement.name)}<small>${sequence ? esc(dose) : `${blocks[slot].sets} × ${esc(movement.reps)} reps`}</small></span>${exerciseSearchLink(movement.name)}
           ${names.length > 1 ? `<label class="quick-swap" title="Cambiar ejercicio"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4M20 7H4m4 14-4-4 4-4M4 17h16"/></svg>
             <select aria-label="Cambiar ${esc(movement.name)}">${names.map(name => `<option${name === movement.name ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}`;
         const select = row.querySelector('select');
         if (!select) return;
         select.onchange = () => {
           const name = select.value;
-          if (sequence) {
+          if (home) {
+            sequence.moves[slot] = sequence.choices[slot].find(([candidate]) => candidate === name);
+            blocks[slot] = guidedBlocks(sequence, id)[slot];
+          } else if (sequence) {
             const original = sequence.moves[slot];
             const [nextName, muscleGroup, reps, note] = name === original[0] ? original : mobilityAlternatives.get(original[0]);
             Object.assign(movement, { name: nextName, muscleGroup, reps, note });
@@ -666,7 +734,7 @@ function renderQuickDay() {
             blocks[slot] = next;
           }
           blocks.forEach((block, index) => {
-            if (index === slot || block.movements[0].muscleGroup === movement.muscleGroup) renderMove(index);
+            if (home || index === slot || block.movements[0].muscleGroup === movement.muscleGroup) renderMove(index);
           });
           row.querySelector('select')?.focus({ preventScroll: true });
         };
@@ -678,7 +746,7 @@ function renderQuickDay() {
       actions.hidden = true;
       $('#quick-preview').textContent = error.message;
     }
-    reveal();
+    if (!resizing) reveal();
   }
   for (const button of $$('[data-quick-mode]')) button.onclick = () => preview(button.dataset.quickMode);
   $('#quick-again').onclick = () => preview(mode);
@@ -972,8 +1040,6 @@ function renderBlocks(day) {
   const focus = dayFocus(day);
   const unassigned = day.blocks.flatMap(block => block.movements).filter(movement => exerciseFocus(movement) === 'none').length;
   $('#blocks').innerHTML = `<section class="workout-focus" aria-label="Enfoque orientativo de esta sesión"><div><span class="eyebrow">${esc(day.label)} · Enfoque</span><h2>${esc(day.subtitle || day.title)}</h2><p>${focus.map(group => MUSCLE_GROUPS[group]).join(' · ') || 'Sin grupos asignados'}${unassigned ? `<br><span class="focus-unassigned">${unassigned} sin clasificar</span>` : ''}</p></div><div class="workout-atlas">${muscleAtlas(focus)}</div></section>` + day.blocks.map((block, blockIndex) => {
-    const floorLabel = block.floor ? `Piso ${block.floor}` : (block.tag || 'Bloque');
-    const floorClass = block.floor ? '' : ' neutral';
     const movesHtml = block.movements.map(mv => {
       const vals = s.entries[mv.id] || [];
       const last = lastPerformance(mv.id, s.id);
@@ -1020,13 +1086,15 @@ function renderBlocks(day) {
 
     const single = block.movements.length === 1;
     const title = block.tag && block.tag !== 'Ejercicio' ? block.tag : single ? '' : `Grupo de ${block.movements.length} ejercicios`;
+    const inlineFloor = single && !title && block.floor && !block.rest;
+    const floor = block.floor ? `<span class="floor">Piso ${esc(block.floor)}</span>` : '';
     return `
       <div class="block${single ? ' block-single' : ''}" data-block="${block.id}">
-        <div class="block-divider"><span class="block-number">${String(blockIndex + 1).padStart(2, '0')}</span>${title ? `<h2>${esc(title)}</h2>` : ''}<span class="block-status">Pendiente</span></div>
-        ${single && !block.floor && (!block.rest || block.movements[0].kind === 'weight' || jumpsByName.has(movementNameKey(block.movements[0].name))) ? '' : `<div class="block-head">
-          <span class="floor${floorClass}">${esc(floorLabel)}</span>
+        <div class="block-divider"><span class="block-number">${String(blockIndex + 1).padStart(2, '0')}</span>${title ? `<h2>${esc(title)}</h2>` : inlineFloor ? floor : ''}<span class="block-status">Pendiente</span></div>
+        ${inlineFloor || (single && !block.floor && (!block.rest || block.movements[0].kind === 'weight' || jumpsByName.has(movementNameKey(block.movements[0].name)))) ? '' : `<div class="block-head">
+          ${floor}
           ${block.rest ? `<span class="floor neutral">Descanso ${block.rest} s</span>` : ''}
-          <span class="sets-badge">${block.sets} ${block.sets === 1 ? 'serie' : 'series'}</span>
+          ${single ? '' : `<span class="sets-badge">${plural(block.sets, 'serie', 'series')} por ejercicio</span>`}
         </div>`}
         ${block.note ? `<div class="block-note">${esc(block.note)}</div>` : ''}
         ${movesHtml}
@@ -1103,7 +1171,7 @@ function bindSetHandlers(day) {
       btn.classList.toggle('filled', arr[i]);
       btn.setAttribute('aria-pressed', String(arr[i]));
       haptic();
-      saveSession();
+      saveSession(true)?.catch(warnSessionSave);
       updateWorkoutHeader();
       updateBlockState(findBlock(day, btn.dataset.mid));
       if (arr[i]) startRest(currentRestFor(day, btn.dataset.mid));
@@ -1128,14 +1196,14 @@ function updateBlockState(block) {
   );
   el.classList.toggle('complete', complete);
   const done = block.movements.reduce((sum, movement) => sum + (state.session.entries[movement.id] || []).slice(0, block.sets).filter(recordedSet).length, 0);
-  el.querySelector('.block-status').textContent = complete ? 'Completado' : `${done}/${block.sets * block.movements.length} series`;
+  el.querySelector('.block-status').textContent = complete ? 'Completado' : `${done}/${plural(block.sets * block.movements.length, 'serie', 'series')}`;
 }
 
 function updateWorkoutHeader() {
   const p = sessionProgress(state.session);
   $('#wh-progress').style.width = `${p.pct}%`;
   const mins = fmtDuration(Date.now() - state.session.startedAt);
-  $('#wh-sub').textContent = `${p.done}/${p.total} series · ${p.pct}% · ${mins}`;
+  $('#wh-sub').textContent = `${p.done}/${plural(p.total, 'serie', 'series')} · ${p.pct}% · ${mins}`;
   updateSaveStatus();
 }
 
